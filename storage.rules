@@ -1,12 +1,42 @@
 rules_version = '2';
 
-// DANGER: Allow public read/write access to all files.
-// This is for development only and should be secured before production.
+// =====================================================================
+// Al-Salam system — Storage security rules
+// - Reading needs an active (signed-in, not disabled) account.
+// - Only admins can upload or delete.
+// - Uploads are size-limited; quiz images must be images.
+// Uses the Firestore profile (role / disabled) of the signed-in user.
+// =====================================================================
 service firebase.storage {
   match /b/{bucket}/o {
-    // This rule allows anyone to read, write, and delete any file.
-    match /{allPaths=**} {
-      allow read, write;
+
+    function profilePath() {
+      return /databases/(default)/documents/users/$(request.auth.uid);
     }
+    function isActive() {
+      return request.auth != null
+        && firestore.exists(profilePath())
+        && firestore.get(profilePath()).data.get('disabled', false) != true;
+    }
+    function isAdmin() {
+      return isActive() && firestore.get(profilePath()).data.get('role', '') == 'admin';
+    }
+
+    match /shared_files/{fileName} {
+      allow read: if isActive();
+      // write = upload or delete (request.resource is null on delete)
+      allow write: if isAdmin()
+        && (request.resource == null || request.resource.size < 100 * 1024 * 1024);
+    }
+
+    match /quiz_images/{path=**} {
+      allow read: if isActive();
+      allow write: if isAdmin()
+        && (request.resource == null
+            || (request.resource.size < 10 * 1024 * 1024
+                && request.resource.contentType.matches('image/.*')));
+    }
+
+    // everything else is denied
   }
 }

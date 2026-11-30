@@ -4,17 +4,9 @@
 //
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { useParams, useRouter } from "next/navigation";
 import Link from "next/link";
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardFooter,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { getQuiz } from "@/services/quiz-service";
 import type { Quiz, QuizSession } from "@/lib/types";
@@ -27,6 +19,11 @@ import {
   BookOpen,
   RotateCcw,
   Play,
+  Award,
+  ListChecks,
+  Lock,
+  Maximize,
+  Timer,
 } from "lucide-react";
 import { useAuth } from "@/context/auth-context";
 import { db } from "@/lib/firebase";
@@ -45,6 +42,18 @@ const fyShuffle = <T,>(arr: T[]) => {
   }
   return a;
 };
+
+/** one line of a mode card's rules */
+function Rule({ icon: Icon, children }: { icon: typeof ShieldCheck; children: ReactNode }) {
+  return (
+    <li className="flex items-start gap-2.5 text-left text-sm text-muted-foreground">
+      <span className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-md bg-muted text-foreground/70">
+        <Icon className="h-3 w-3" />
+      </span>
+      <span>{children}</span>
+    </li>
+  );
+}
 
 export default function StartQuizPage() {
   const params = useParams();
@@ -97,7 +106,7 @@ export default function StartQuizPage() {
         const data = snap.data() as QuizSession;
 
         // If submitted already, treat like no in-progress
-        if ((data as any).submittedAt) {
+        if ((data as QuizSession & { submittedAt?: unknown }).submittedAt) {
           setHasInProgress(false);
           setTimeLeft(null);
           setExpired(false);
@@ -168,34 +177,37 @@ export default function StartQuizPage() {
 
   if (loading || authLoading) {
     return (
-      <div className="flex min-h-screen items-center justify-center">
-        <Loader2 className="h-8 w-8 animate-spin" />
+      <div className="flex min-h-screen items-center justify-center bg-background">
+        <Loader2 className="h-8 w-8 animate-spin text-accent" />
       </div>
     );
   }
 
   if (!quiz) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-secondary">
-        <Card className="w-full max-w-md text-center">
-          <CardHeader>
-            <CardTitle>Quiz Not Found</CardTitle>
-          </CardHeader>
-          <CardContent>
-            <p>The quiz you are looking for does not exist.</p>
-            <Button asChild className="mt-4">
-              <Link href="/dashboard/quizzes">Return to Quizzes</Link>
-            </Button>
-          </CardContent>
-        </Card>
+      <div className="flex min-h-screen items-center justify-center bg-background p-4">
+        <div className="w-full max-w-md rounded-2xl border border-border/70 bg-card p-8 text-center shadow-xl">
+          <h1 className="font-headline text-2xl font-bold">Quiz Not Found</h1>
+          <p className="mt-2 text-muted-foreground">The quiz you are looking for does not exist.</p>
+          <Button asChild className="mt-6 rounded-xl">
+            <Link href="/dashboard/quizzes">Return to Quizzes</Link>
+          </Button>
+        </div>
       </div>
     );
   }
 
+  const retakeButton = (
+    <Button variant="outline" className="h-11 w-full rounded-xl" onClick={handleRetake} disabled={working === "retake"}>
+      {working === "retake" ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <RotateCcw className="mr-2 h-4 w-4" />}
+      {working === "retake" ? "Resetting…" : "Retake exam"}
+    </Button>
+  );
+
   const normalModeButtons = () => {
     if (checkingSession) {
       return (
-        <Button className="mt-auto w-full" variant="outline" disabled>
+        <Button className="h-11 w-full rounded-xl" variant="outline" disabled>
           <Loader2 className="mr-2 h-4 w-4 animate-spin" />
           Checking attempt…
         </Button>
@@ -204,51 +216,29 @@ export default function StartQuizPage() {
 
     if (hasInProgress && !expired) {
       return (
-        <div className="mt-auto w-full grid grid-cols-1 gap-2">
+        <div className="grid w-full gap-2">
           {timeLeft !== null && (
-            <div className="text-xs text-muted-foreground mb-1">
-              Time remaining: <span className="font-medium">{formatMMSS(timeLeft)}</span>
+            <div className="flex items-center justify-center gap-1.5 rounded-lg bg-amber-500/10 px-3 py-1.5 text-xs font-medium text-amber-700 dark:text-amber-400">
+              <Timer className="h-3.5 w-3.5" /> Time remaining: <span className="font-bold tabular-nums">{formatMMSS(timeLeft)}</span>
             </div>
           )}
-          <Button
-            className="w-full hover:bg-white hover:text-primary"
-            variant="default"
-            onClick={() => router.push(`/quiz/${quiz.id}?mode=normal`)}
-          >
+          <Button className="h-11 w-full rounded-xl shadow-md" onClick={() => router.push(`/quiz/${quiz.id}?mode=normal`)}>
             <Play className="mr-2 h-4 w-4" />
             Continue last attempt
           </Button>
-
-          <Button
-            className="w-full bg-white text-primary border border-primary/20 hover:bg-primary hover:text-primary-foreground"
-            variant="outline"
-            onClick={handleRetake}
-            disabled={working === "retake"}
-          >
-            {working === "retake" ? (
-              <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-            ) : (
-              <RotateCcw className="mr-2 h-4 w-4" />
-            )}
-            {working === "retake" ? "Resetting…" : "Retake exam"}
-          </Button>
+          {retakeButton}
         </div>
       );
     }
 
     return (
-      <div className="mt-auto w-full grid grid-cols-1 gap-2">
+      <div className="grid w-full gap-2">
         {expired && (
-          <div className="text-xs text-destructive">
+          <div className="rounded-lg bg-destructive/10 px-3 py-1.5 text-center text-xs font-medium text-destructive">
             Your previous attempt expired. You can start a new attempt.
           </div>
         )}
-        <Button
-          className="w-full hover:bg-primary hover:text-primary-foreground"
-          variant="outline"
-          onClick={handleStartNew}
-          disabled={working === "start"}
-        >
+        <Button className="h-11 w-full rounded-xl shadow-md" onClick={handleStartNew} disabled={working === "start"}>
           {working === "start" ? (
             <>
               <Loader2 className="mr-2 h-4 w-4 animate-spin" /> Preparing…
@@ -259,105 +249,112 @@ export default function StartQuizPage() {
             </>
           )}
         </Button>
-
-        {expired && (
-          <Button
-            className="w-full bg-white text-primary border border-primary/20 hover:bg-primary hover:text-primary-foreground"
-            variant="outline"
-            onClick={handleRetake}
-            disabled={working === "retake"}
-          >
-            {working === "retake" ? (
-              <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-            ) : (
-              <RotateCcw className="mr-2 h-4 w-4" />
-            )}
-            {working === "retake" ? "Resetting…" : "Retake exam"}
-          </Button>
-        )}
+        {expired && retakeButton}
       </div>
     );
   };
 
   return (
-    <div className="min-h-screen bg-secondary p-4 md:p-8 flex items-center justify-center">
-      <div className="max-w-4xl w-full mx-auto">
-        <Card className="shadow-2xl">
-          <CardHeader className="text-center border-b pb-6">
-            <div className="mx-auto mb-4 flex h-16 w-16 items-center justify-center rounded-full bg-primary text-primary-foreground">
-              <BookOpen className="h-8 w-8" />
-            </div>
-            <CardTitle className="text-3xl font-bold font-headline">{quiz.title}</CardTitle>
-            <CardDescription className="max-w-prose mx-auto">{quiz.description}</CardDescription>
-            <div className="flex justify-center gap-8 pt-4 text-sm text-muted-foreground">
-              <span>{quiz.questions.length} Questions</span>
-              {quiz.timeLimit && <span>{quiz.timeLimit} Minute Time Limit</span>}
-            </div>
-          </CardHeader>
+    <div className="min-h-screen bg-background bg-[radial-gradient(ellipse_80%_50%_at_100%_0%,hsl(var(--accent)/0.08),transparent_60%),radial-gradient(ellipse_60%_40%_at_0%_100%,hsl(230_60%_50%/0.06),transparent_60%)] p-4 md:p-8">
+      <div className="mx-auto w-full max-w-4xl">
+        <Button asChild variant="ghost" size="sm" className="mb-4 -ml-2 rounded-full text-muted-foreground hover:text-foreground">
+          <Link href="/dashboard/quizzes">
+            <ArrowLeft className="mr-2 h-4 w-4" /> Back to Quizzes
+          </Link>
+        </Button>
 
-          <CardContent className="pt-6">
-            <h2 className="text-xl font-bold text-center mb-6 font-headline">Choose Your Mode</h2>
-            <div className="grid md:grid-cols-2 gap-6">
-              <div className="group">
-                <div className="p-6 border rounded-lg h-full flex flex-col items-center text-center hover:border-primary hover:bg-primary/5 transition-all">
-                  <ShieldCheck className="h-12 w-12 text-primary mb-4" />
-                  <h3 className="text-lg font-semibold">Normal Mode</h3>
-                  <p className="text-muted-foreground text-sm mt-1 mb-4">
-                    Your score will be recorded and will count toward your grade. This mode also uses an
-                    anti-cheating system: you must stay in Full Screen, and if you switch tabs, minimize,
-                    or leave this page, the quiz will be locked for 60 seconds when you return.
-                  </p>
+        <div className="overflow-hidden rounded-3xl border border-border/70 bg-card shadow-2xl shadow-[hsl(230_50%_25%/0.12)]">
+          {/* cover */}
+          <div className="relative overflow-hidden bg-gradient-to-br from-[hsl(230_55%_16%)] via-[hsl(230_50%_25%)] to-[hsl(232_45%_36%)] px-6 py-10 text-center text-white md:px-10">
+            <div aria-hidden className="pointer-events-none absolute -right-16 -top-20 h-64 w-64 rounded-full bg-accent/25 blur-3xl" />
+            <div aria-hidden className="pointer-events-none absolute inset-0 opacity-[0.08] [background-image:radial-gradient(white_1px,transparent_1px)] [background-size:16px_16px]" />
+            <div className="relative mx-auto flex max-w-2xl flex-col items-center">
+              <span className="flex h-14 w-14 items-center justify-center rounded-2xl bg-white/10 text-accent ring-1 ring-white/20 backdrop-blur">
+                <BookOpen className="h-7 w-7" />
+              </span>
+              <h1 className="mt-4 font-headline text-3xl font-bold tracking-tight md:text-4xl">{quiz.title}</h1>
+              {quiz.description ? <p className="mt-2 text-white/70">{quiz.description}</p> : null}
+              <div className="mt-5 flex flex-wrap justify-center gap-2 text-xs font-semibold">
+                <span className="inline-flex items-center gap-1.5 rounded-full bg-white/10 px-3 py-1 ring-1 ring-white/20">
+                  <ListChecks className="h-3.5 w-3.5 text-accent" /> {quiz.questions.length} Questions
+                </span>
+                {quiz.timeLimit ? (
+                  <span className="inline-flex items-center gap-1.5 rounded-full bg-white/10 px-3 py-1 ring-1 ring-white/20">
+                    <Timer className="h-3.5 w-3.5 text-accent" /> {quiz.timeLimit} Minute Time Limit
+                  </span>
+                ) : null}
+              </div>
+            </div>
+          </div>
 
-                  {normalModeButtons()}
+          {/* modes */}
+          <div className="p-6 md:p-8">
+            <h2 className="mb-6 text-center font-headline text-xl font-bold tracking-tight">Choose Your Mode</h2>
+            <div className="grid gap-5 md:grid-cols-2">
+              {/* normal */}
+              <div className="relative flex flex-col rounded-2xl border-2 border-primary/15 bg-card p-6 shadow-sm transition-all hover:border-primary/40 hover:shadow-lg dark:border-white/10">
+                <div className="flex items-center gap-3">
+                  <span className="flex h-12 w-12 items-center justify-center rounded-xl bg-gradient-to-br from-[hsl(230_50%_28%)] to-[hsl(230_55%_16%)] text-accent shadow-md">
+                    <ShieldCheck className="h-6 w-6" />
+                  </span>
+                  <div className="text-left">
+                    <h3 className="text-lg font-bold">Normal Mode</h3>
+                    <span className="text-xs font-semibold uppercase tracking-wider text-emerald-600 dark:text-emerald-400">Counts toward your grade</span>
+                  </div>
                 </div>
+                <ul className="mb-6 mt-5 space-y-2.5">
+                  <Rule icon={Award}>Your score will be recorded and will count toward your grade.</Rule>
+                  <Rule icon={Maximize}>Anti-cheating system: you must stay in Full Screen.</Rule>
+                  <Rule icon={Lock}>If you switch tabs, minimize, or leave this page, the quiz will be locked for 60 seconds when you return.</Rule>
+                </ul>
+                <div className="mt-auto">{normalModeButtons()}</div>
               </div>
 
-              {/* Practice mode card — locked or normal based on quiz.practiceModeLocked */}
+              {/* practice */}
               {quiz.practiceModeLocked ? (
-                <div className="group opacity-60 cursor-not-allowed">
-                  <div className="p-6 border rounded-lg h-full flex flex-col items-center text-center bg-muted/30">
-                    <Beaker className="h-12 w-12 text-accent mb-4" />
-                    <h3 className="text-lg font-semibold">Practice Mode</h3>
-                    <p className="text-muted-foreground text-sm mt-1 mb-4">
-                      Practice mode is locked for this quiz. Please use Normal Mode to take this exam.
-                    </p>
-                    <Button
-                      className="mt-auto w-full"
-                      variant="outline"
-                      disabled
-                    >
-                      Practice Mode Locked
-                    </Button>
+                <div className="flex cursor-not-allowed flex-col rounded-2xl border-2 border-dashed border-border bg-muted/30 p-6 opacity-70">
+                  <div className="flex items-center gap-3">
+                    <span className="flex h-12 w-12 items-center justify-center rounded-xl bg-muted text-muted-foreground">
+                      <Beaker className="h-6 w-6" />
+                    </span>
+                    <div className="text-left">
+                      <h3 className="text-lg font-bold">Practice Mode</h3>
+                      <span className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">Locked</span>
+                    </div>
                   </div>
+                  <p className="mb-6 mt-5 text-sm text-muted-foreground">
+                    Practice mode is locked for this quiz. Please use Normal Mode to take this exam.
+                  </p>
+                  <Button className="mt-auto h-11 w-full rounded-xl" variant="outline" disabled>
+                    <Lock className="mr-2 h-4 w-4" /> Practice Mode Locked
+                  </Button>
                 </div>
               ) : (
-                <Link href={`/quiz/${id}?mode=practice`} className="group">
-                  <div className="p-6 border rounded-lg h-full flex flex-col items-center text-center hover:border-accent hover:bg-accent/5 transition-all">
-                    <Beaker className="h-12 w-12 text-accent mb-4" />
-                    <h3 className="text-lg font-semibold">Practice Mode</h3>
-                    <p className="text-muted-foreground text-sm mt-1 mb-4">
-                      Take the quiz for practice. Your results will not affect your grade.
-                    </p>
-                    <Button
-                      className="mt-auto w-full bg-accent/10 text-accent border-accent/20 group-hover:bg-accent group-hover:text-accent-foreground"
-                      variant="outline"
-                    >
-                      Start Practice <ArrowRight className="ml-2 h-4 w-4" />
-                    </Button>
+                <Link
+                  href={`/quiz/${id}?mode=practice`}
+                  className="group flex flex-col rounded-2xl border-2 border-accent/20 bg-gradient-to-br from-accent/[0.06] to-transparent p-6 shadow-sm transition-all hover:-translate-y-0.5 hover:border-accent/60 hover:shadow-lg"
+                >
+                  <div className="flex items-center gap-3">
+                    <span className="flex h-12 w-12 items-center justify-center rounded-xl bg-accent text-accent-foreground shadow-md shadow-accent/30">
+                      <Beaker className="h-6 w-6" />
+                    </span>
+                    <div className="text-left">
+                      <h3 className="text-lg font-bold">Practice Mode</h3>
+                      <span className="text-xs font-semibold uppercase tracking-wider text-accent">No effect on your grade</span>
+                    </div>
                   </div>
+                  <ul className="mb-6 mt-5 space-y-2.5">
+                    <Rule icon={Beaker}>Take the quiz for practice.</Rule>
+                    <Rule icon={RotateCcw}>Your results will not affect your grade.</Rule>
+                  </ul>
+                  <span className="mt-auto inline-flex h-11 w-full items-center justify-center rounded-xl bg-accent text-sm font-semibold text-accent-foreground shadow-md shadow-accent/25 transition-colors group-hover:bg-accent/90">
+                    Start Practice <ArrowRight className="ml-2 h-4 w-4 transition-transform group-hover:translate-x-1" />
+                  </span>
                 </Link>
               )}
             </div>
-          </CardContent>
-
-          <CardFooter className="flex justify-start border-t pt-6">
-            <Button variant="outline" asChild>
-              <Link href="/dashboard/quizzes">
-                <ArrowLeft className="mr-2" /> Back to Quizzes
-              </Link>
-            </Button>
-          </CardFooter>
-        </Card>
+          </div>
+        </div>
       </div>
     </div>
   );

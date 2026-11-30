@@ -76,28 +76,28 @@ export function Header() {
     }
 
     return (
-        <header className="sticky top-0 z-10 flex h-16 items-center gap-4 border-b bg-background/80 px-4 backdrop-blur-sm md:px-6">
+        <header className="sticky top-0 z-10 flex h-16 items-center gap-4 border-b border-border/60 bg-background/75 px-4 shadow-[0_1px_0_0_hsl(var(--border)/0.4),0_8px_24px_-18px_hsl(230_50%_25%/0.35)] backdrop-blur-xl supports-[backdrop-filter]:bg-background/60 md:px-6">
             <div className="flex items-center gap-2">
                 <SidebarTrigger className="md:hidden"/>
                 <BreadcrumbResponsive />
             </div>
 
-            <div className="flex w-full items-center gap-4 md:ml-auto md:gap-2 lg:gap-4">
+            <div className="flex w-full items-center gap-3 md:ml-auto">
                 <form onSubmit={handleSearch} className="ml-auto flex-1 sm:flex-initial">
-                    <div className="relative">
-                        <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
+                    <div className="group relative">
+                        <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground transition-colors group-focus-within:text-accent" />
                         <Input
                             type="search"
                             placeholder="Search quizzes and files..."
-                            className="pl-8 sm:w-[300px] md:w-[200px] lg:w-[300px]"
+                            className="h-10 rounded-full border-border/70 bg-muted/40 pl-9 shadow-inner shadow-black/[0.02] transition-all focus-visible:bg-background focus-visible:ring-accent/40 sm:w-[300px] md:w-[220px] lg:w-[320px]"
                             value={searchTerm}
                             onChange={(e) => setSearchTerm(e.target.value)}
                         />
                     </div>
                 </form>
-                <Button variant="ghost" onClick={logout}>
-                  <LogOut className="mr-2 h-4 w-4" />
-                  Logout
+                <Button variant="outline" onClick={logout} className="h-10 rounded-full border-border/70 px-4 hover:border-red-300 hover:bg-red-50 hover:text-red-600 dark:hover:bg-red-500/10">
+                  <LogOut className="h-4 w-4 sm:mr-2" />
+                  <span className="hidden sm:inline">Logout</span>
                 </Button>
             </div>
         </header>

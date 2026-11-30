@@ -1,4 +1,3 @@
-// FILE: src/app/dashboard/quizzes/page.tsx
 "use client";
 
 import React, { Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
@@ -9,6 +8,7 @@ import { db } from "@/lib/firebase";
 import { useAuth } from "@/context/auth-context";
 
 import { BatchGradesDashboard } from "@/components/dashboard/batch-grades-dashboard";
+import { PageHeader } from "@/components/dashboard/page-header";
 
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -41,12 +41,18 @@ import {
   KeyRound,
   Archive,
   ArchiveRestore,
+  MessageSquareWarning,
+  Clock3,
+  ShieldCheck,
+  ClipboardList,
+  ListChecks,
+  CheckCircle2,
 } from "lucide-react";
 
 import dynamicImport from "next/dynamic";
 import type { DropResult } from "@hello-pangea/dnd";
 
-import type { Quiz } from "@/lib/types";
+import type { Quiz, QuizAppeal, QuizResult } from "@/lib/types";
 import {
   getQuizzesForUser,
   getQuizzes,
@@ -98,19 +104,6 @@ function normalizeStudentCourseTag(x: any): StudentCourseTag | null {
   return v === "security+" || v === "a+" ? (v as StudentCourseTag) : null;
 }
 
-function getBadgeVariant(status: string) {
-  switch (status) {
-    case "Completed":
-      return "default";
-    case "Not Submitted":
-      return "secondary";
-    case "Archived":
-      return "outline";
-    default:
-      return "outline";
-  }
-}
-
 const isArchived = (q: any) => {
   if (q?.archived === true) return true;
   const s = (q?.status ?? q?.state ?? q?.lifecycle ?? "")
@@ -119,6 +112,7 @@ const isArchived = (q: any) => {
     .toLowerCase();
   return s === "archived" || s === "archive" || q?.isArchived === true || q?.deleted === true;
 };
+
 const isHidden = (q: any) => q?.hidden === true;
 
 const courseOf = (q: any): CourseTag => (q?.course as CourseTag) ?? "unassigned";
@@ -151,23 +145,112 @@ async function mapWithConcurrency<T, R>(
   return out;
 }
 
+function getLatestAppealFromQuiz(quiz: Quiz): QuizAppeal | null {
+  const appeals = (quiz.results ?? [])
+    .flatMap((result) => result.appeals ?? [])
+    .sort((a, b) => b.createdAt - a.createdAt);
+
+  return appeals[0] ?? null;
+}
+
+function getAppealSummary(quiz: Quiz): {
+  hasAppeal: boolean;
+  pendingCount: number;
+  latestAppeal: QuizAppeal | null;
+} {
+  const allAppeals = (quiz.results ?? []).flatMap((result: QuizResult) => result.appeals ?? []);
+  const pendingCount = allAppeals.filter((appeal) => appeal.status === "pending").length;
+  const latestAppeal = getLatestAppealFromQuiz(quiz);
+
+  return {
+    hasAppeal: allAppeals.length > 0,
+    pendingCount,
+    latestAppeal,
+  };
+}
+
+/* ────────────────────────────────────────────────────────────────
+   Quiz card pieces
+──────────────────────────────────────────────────────────────── */
+type ChipIcon = React.ComponentType<{ className?: string }>;
+
+/** The card itself: rounded, lifts on hover. */
+function QuizCardFrame({ children, dimmed }: { children: ReactNode; dimmed?: boolean }) {
+  return (
+    <div
+      className={`group flex h-full flex-col overflow-hidden rounded-2xl border border-border/70 bg-card text-card-foreground shadow-sm transition-all duration-200 hover:-translate-y-1 hover:border-accent/40 hover:shadow-xl hover:shadow-[hsl(230_50%_25%/0.10)] ${
+        dimmed ? "opacity-80" : ""
+      }`}
+    >
+      {children}
+    </div>
+  );
+}
+
+/** The navy band at the top of a quiz card with the course icon. */
+function QuizCover({ course, children }: { course: CourseTag; children?: ReactNode }) {
+  const Icon = course === "security+" ? Shield : course === "a+" ? Cpu : ClipboardList;
+  return (
+    <div className="relative h-[5.5rem] shrink-0 overflow-hidden bg-gradient-to-br from-[hsl(230_55%_16%)] via-[hsl(230_50%_25%)] to-[hsl(232_45%_36%)] px-5 pt-4 text-white">
+      <div aria-hidden className="pointer-events-none absolute -right-8 -top-12 h-36 w-36 rounded-full bg-accent/25 blur-2xl transition-opacity duration-300 group-hover:opacity-100 md:opacity-70" />
+      <div aria-hidden className="pointer-events-none absolute inset-0 opacity-[0.08] [background-image:radial-gradient(white_1px,transparent_1px)] [background-size:14px_14px]" />
+      <Icon aria-hidden className="pointer-events-none absolute -bottom-5 right-4 h-20 w-20 text-white/[0.06]" />
+      <div className="relative flex items-start justify-between gap-2">
+        <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-white/10 text-accent ring-1 ring-white/20 backdrop-blur">
+          <Icon className="h-5 w-5" />
+        </span>
+        {children}
+      </div>
+    </div>
+  );
+}
+
+function CoverChip({ children, tone }: { children: ReactNode; tone?: "amber" | "red" }) {
+  const cls =
+    tone === "amber"
+      ? "bg-amber-400/20 text-amber-100 ring-amber-300/40"
+      : tone === "red"
+      ? "bg-red-500/25 text-red-100 ring-red-300/40"
+      : "bg-white/10 text-white ring-white/20";
+  return <span className={`whitespace-nowrap rounded-full px-2.5 py-0.5 text-[11px] font-semibold tracking-wide ring-1 ${cls}`}>{children}</span>;
+}
+
+function MetaChip({ icon: Icon, children, strong, spin }: { icon?: ChipIcon; children: ReactNode; strong?: boolean; spin?: boolean }) {
+  return (
+    <span
+      className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium ${
+        strong ? "bg-accent/10 font-semibold text-accent ring-1 ring-accent/25" : "bg-muted/70 text-muted-foreground"
+      }`}
+    >
+      {Icon && <Icon className={`h-3.5 w-3.5 ${spin ? "animate-spin" : ""}`} />}
+      {children}
+    </span>
+  );
+}
+
+function QuizCardFooter({ children }: { children: ReactNode }) {
+  return <div className="flex items-center gap-2 border-t border-border/60 bg-muted/25 px-5 py-3.5">{children}</div>;
+}
+
 /* ────────────────────────────────────────────────────────────────
    Skeletons & layout helpers
 ──────────────────────────────────────────────────────────────── */
 function QuizCardSkeleton() {
   return (
-    <Card className="flex flex-col">
-      <CardHeader>
-        <Skeleton className="h-6 w-3/4" />
-        <Skeleton className="h-4 w-full mt-2" />
-      </CardHeader>
-      <CardContent className="flex-grow">
-        <Skeleton className="h-4 w-1/2" />
-      </CardContent>
-      <CardFooter>
-        <Skeleton className="h-10 w-full" />
-      </CardFooter>
-    </Card>
+    <div className="flex flex-col overflow-hidden rounded-2xl border border-border/70 bg-card shadow-sm">
+      <Skeleton className="h-[5.5rem] rounded-none" />
+      <div className="space-y-2 p-5">
+        <Skeleton className="h-5 w-3/4" />
+        <Skeleton className="h-4 w-full" />
+        <div className="flex gap-2 pt-3">
+          <Skeleton className="h-6 w-24 rounded-full" />
+          <Skeleton className="h-6 w-20 rounded-full" />
+        </div>
+      </div>
+      <div className="border-t p-4">
+        <Skeleton className="h-10 w-full rounded-xl" />
+      </div>
+    </div>
   );
 }
 
@@ -177,15 +260,12 @@ function Grid({ children }: { children: ReactNode }) {
 
 function SectionDivider({ label }: { label: string }) {
   return (
-    <div className="relative my-6">
-      <div className="absolute inset-0 flex items-center">
-        <span className="w-full border-t" />
-      </div>
-      <div className="relative flex justify-center">
-        <span className="bg-background px-3 text-xs font-medium tracking-wider text-muted-foreground uppercase">
-          {label}
-        </span>
-      </div>
+    <div className="my-6 flex items-center gap-3">
+      <span className="inline-flex items-center gap-2 rounded-full border border-accent/25 bg-accent/10 px-3 py-1 text-[11px] font-bold uppercase tracking-[0.16em] text-accent">
+        <span className="h-1.5 w-1.5 rounded-full bg-accent" />
+        {label}
+      </span>
+      <span className="h-px flex-1 bg-gradient-to-r from-border to-transparent" />
     </div>
   );
 }
@@ -225,7 +305,6 @@ function QuizzesPageInner() {
   const router = useRouter();
   const searchParams = useSearchParams();
 
-  // ✅ IMPORTANT: depend on primitive value, NOT the params object
   const choose = searchParams.get("choose") === "1";
 
   const { role, user } = useAuth();
@@ -236,7 +315,6 @@ function QuizzesPageInner() {
   const [quizzes, setQuizzes] = useState<Quiz[]>([]);
   const [loading, setLoading] = useState(true);
 
-  // averages (admin) computed in background
   const [averageScores, setAverageScores] = useState<Record<string, number | null>>({});
   const [adminAveragesLoading, setAdminAveragesLoading] = useState(false);
 
@@ -244,40 +322,30 @@ function QuizzesPageInner() {
   const [savingOrder, setSavingOrder] = useState(false);
   const [beforeDnD, setBeforeDnD] = useState<Quiz[] | null>(null);
 
-  // STUDENT: state
   const [studentCourse, setStudentCourse] = useState<StudentCourseTag | null>(null);
 
-  // Initial choose
   const [showInitialChooser, setShowInitialChooser] = useState(false);
   const [pendingCourse, setPendingCourse] = useState<StudentCourseTag | null>(null);
   const [courseCodeInput, setCourseCodeInput] = useState("");
   const [initialSubmitting, setInitialSubmitting] = useState(false);
 
-  // Re-assign
   const [showReassignPanel, setShowReassignPanel] = useState(false);
   const [adminCodeInput, setAdminCodeInput] = useState("");
   const [reassignCourse, setReassignCourse] = useState<StudentCourseTag | null>(null);
   const [reassignSubmitting, setReassignSubmitting] = useState(false);
 
-  // ADMIN filter
   const [adminFilter, setAdminFilter] = useState<AdminFilter>("all");
-
-  // ✅ NEW: ADMIN A+ core filter (beautiful sub-filter like student view)
   const [adminAPlusFilter, setAdminAPlusFilter] = useState<AdminAPlusFilter>("all");
 
-  // STUDENT A+ filter
   type StudentAPlusFilter = "all" | "core1" | "core2";
   const [studentAPlusFilter, setStudentAPlusFilter] = useState<StudentAPlusFilter>("all");
 
-  // cancel token for background jobs
   const avgJobId = useRef(0);
 
-  // ✅ only reacts to boolean choose (not params object)
   useEffect(() => {
     if (choose) setShowInitialChooser(true);
   }, [choose]);
 
-  // ✅ reset admin A+ sub-filter when leaving A+ view
   useEffect(() => {
     if (adminFilter !== "a+") setAdminAPlusFilter("all");
   }, [adminFilter]);
@@ -293,13 +361,12 @@ function QuizzesPageInner() {
         setQuizzes(normalized);
 
         if (roleIsAdmin) {
-          // background averages
           const myJob = ++avgJobId.current;
           setAdminAveragesLoading(true);
 
           void (async () => {
             try {
-              const list = normalized; // compute for all (or you can filter to visible only)
+              const list = normalized;
               const pairs = await mapWithConcurrency(
                 list,
                 AVG_CONCURRENCY,
@@ -321,7 +388,6 @@ function QuizzesPageInner() {
             }
           })();
         } else {
-          // student course
           const snap = await getDoc(doc(db, "users", userId));
           const data: any = snap.exists() ? snap.data() : {};
           const current = normalizeStudentCourseTag(data.courseTag);
@@ -335,7 +401,6 @@ function QuizzesPageInner() {
             setShowInitialChooser(true);
           }
 
-          // if forced choose, only matters when no course set
           if (!current && choose) setShowInitialChooser(true);
 
           if (locked && current) setShowInitialChooser(false);
@@ -349,7 +414,6 @@ function QuizzesPageInner() {
 
     run();
 
-    // cancel background averages when rerun/unmount
     return () => {
       avgJobId.current += 1;
     };
@@ -410,7 +474,6 @@ function QuizzesPageInner() {
   /* ── DnD (admin) ─────────────────────────────────────────── */
 
   function buildAdminDroppableMap(list: Quiz[]): Record<string, Quiz[]> {
-    // ✅ NEW: when admin is viewing A+, split it into Core 1 / Core 2 / Unassigned Core (same vibe as student view)
     if (adminFilter === "a+") {
       const grouped = groupAPlusByCore(list);
       const fullMap: Record<string, Quiz[]> = {
@@ -437,7 +500,6 @@ function QuizzesPageInner() {
   }
 
   function droppableOrderForAdmin(): string[] {
-    // ✅ NEW: A+ view gets sub-sections like student view
     if (adminFilter === "a+") {
       if (adminAPlusFilter === "core1") return ["a+-core1"];
       if (adminAPlusFilter === "core2") return ["a+-core2"];
@@ -454,12 +516,9 @@ function QuizzesPageInner() {
     if (id === "security+") return "SECURITY+";
     if (id === "a+") return "A+";
     if (id === "unassigned") return "UNASSIGNED COURSE";
-
-    // ✅ NEW: A+ core section labels (beautiful + clear)
     if (id === "a+-core1") return "A+ — CORE 1";
     if (id === "a+-core2") return "A+ — CORE 2";
     if (id === "a+-unassigned") return "A+ — UNASSIGNED CORE";
-
     return id.toUpperCase();
   }
 
@@ -591,9 +650,38 @@ function QuizzesPageInner() {
         ? "Not Submitted"
         : (quiz as any).status;
 
+    const tone =
+      status === "Completed"
+        ? "bg-emerald-400/20 text-emerald-100 ring-emerald-300/40"
+        : status === "Archived"
+        ? "bg-amber-400/20 text-amber-100 ring-amber-300/40"
+        : "bg-white/10 text-white/90 ring-white/20";
     return (
-      <Badge variant={getBadgeVariant(status)} className="whitespace-nowrap shrink-0">
+      <span className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 py-0.5 text-[11px] font-semibold tracking-wide ring-1 ${tone}`}>
+        {status === "Completed" ? <CheckCircle2 className="h-3.5 w-3.5" /> : null}
         {status}
+      </span>
+    );
+  }
+
+  function StudentAppealBadge({ quiz }: { quiz: Quiz }) {
+    const { hasAppeal, pendingCount, latestAppeal } = getAppealSummary(quiz);
+
+    if (!hasAppeal || !latestAppeal) return null;
+
+    if (pendingCount > 0) {
+      return (
+        <Badge className="bg-amber-500 hover:bg-amber-500 text-black gap-1 whitespace-nowrap">
+          <Clock3 className="h-3.5 w-3.5" />
+          Pending Appeal
+        </Badge>
+      );
+    }
+
+    return (
+      <Badge variant="outline" className="gap-1 border-emerald-500 text-emerald-600 whitespace-nowrap">
+        <ShieldCheck className="h-3.5 w-3.5" />
+        Appeal Replied
       </Badge>
     );
   }
@@ -671,44 +759,24 @@ function QuizzesPageInner() {
   function AdminQuizCard({ quiz, average }: { quiz: Quiz; average: number | null | undefined }) {
     const isActionLoading = (action: string) => loadingAction === `${action}-${quiz.id}`;
     const archived = isArchived(quiz);
+    const course = courseOf(quiz);
 
     return (
-      <Card className="flex flex-col">
-        <CardHeader>
-          <div className="flex items-start justify-between gap-2">
-            <CardTitle className="flex items-center gap-2">
-              <span className="mr-2">{quiz.title}</span>
-              <span className="inline-flex items-center gap-2 whitespace-nowrap">
-                {(quiz as any).course && (quiz as any).course !== "unassigned" && (
-                  <Badge variant="outline" className="whitespace-nowrap">
-                    {String((quiz as any).course).toUpperCase()}
-                  </Badge>
-                )}
-                {archived && (
-                  <Badge variant={getBadgeVariant("Archived")} className="whitespace-nowrap">
-                    Archived
-                  </Badge>
-                )}
-                {isHidden(quiz) && (
-                  <Badge variant="destructive" className="whitespace-nowrap">
-                    Hidden
-                  </Badge>
-                )}
-              </span>
-            </CardTitle>
+      <QuizCardFrame dimmed={archived || isHidden(quiz)}>
+        <QuizCover course={course}>
+          <div className="mr-8 flex flex-wrap items-center justify-end gap-1.5">
+            {course !== "unassigned" && <CoverChip>{course.toUpperCase()}</CoverChip>}
+            {archived && <CoverChip tone="amber">Archived</CoverChip>}
+            {isHidden(quiz) && <CoverChip tone="red">Hidden</CoverChip>}
 
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
                 <button
-                  className="inline-flex items-center justify-center rounded-md p-1 text-muted-foreground hover:text-foreground hover:bg-muted/50 transition"
+                  className="inline-flex h-7 w-7 items-center justify-center rounded-full bg-white/10 text-white/80 ring-1 ring-white/20 transition hover:bg-white/20 hover:text-white"
                   aria-label="More actions"
                   title="More actions"
                 >
-                  {loadingAction?.endsWith(quiz.id) ? (
-                    <Loader2 className="h-4 w-4 animate-spin" />
-                  ) : (
-                    <MoreVertical className="h-4 w-4" />
-                  )}
+                  {loadingAction?.endsWith(quiz.id) ? <Loader2 className="h-4 w-4 animate-spin" /> : <MoreVertical className="h-4 w-4" />}
                 </button>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end" side="bottom">
@@ -750,45 +818,40 @@ function QuizzesPageInner() {
               </DropdownMenuContent>
             </DropdownMenu>
           </div>
+        </QuizCover>
 
-          <CardDescription>{quiz.description}</CardDescription>
-        </CardHeader>
+        <div className="flex flex-1 flex-col px-5 pb-4 pt-4">
+          <h3 className="line-clamp-2 text-lg font-bold leading-snug tracking-tight">{quiz.title}</h3>
+          {quiz.description ? <p className="mt-1 line-clamp-2 text-sm text-muted-foreground">{quiz.description}</p> : null}
 
-        <CardContent className="flex-grow">
-          <div className="flex justify-between text-sm text-muted-foreground">
-            <span>{quiz.questions.length} Questions</span>
-
+          <div className="mt-auto flex flex-wrap items-center gap-2 pt-4">
+            <MetaChip icon={ListChecks}>{quiz.questions.length} Questions</MetaChip>
             {average !== null && average !== undefined ? (
-              <span className="flex items-center gap-1 font-semibold text-primary">
-                <Percent className="h-4 w-4" />
+              <MetaChip icon={Percent} strong>
                 {average}% Avg. Score
-              </span>
+              </MetaChip>
             ) : adminAveragesLoading ? (
-              <span className="flex items-center gap-2 text-sm text-muted-foreground">
-                <Loader2 className="h-4 w-4 animate-spin" />
+              <MetaChip icon={Loader2} spin>
                 Calculating…
-              </span>
+              </MetaChip>
             ) : (
-              <span className="text-sm text-muted-foreground">No attempts yet</span>
+              <MetaChip>No attempts yet</MetaChip>
             )}
           </div>
-        </CardContent>
+        </div>
 
-        <CardFooter className="flex flex-col items-stretch gap-2">
+        <QuizCardFooter>
           <Button
             onClick={() => {
               setLoadingAction(`analytics-${quiz.id}`);
               router.push(`/dashboard/quizzes/${quiz.id}/analytics`);
             }}
             variant="outline"
+            className="flex-1 rounded-xl"
             disabled={isActionLoading("analytics")}
           >
-            {isActionLoading("analytics") ? (
-              <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-            ) : (
-              <BarChart className="mr-2 h-4 w-4" />
-            )}
-            View Analytics
+            {isActionLoading("analytics") ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <BarChart className="mr-2 h-4 w-4" />}
+            Analytics
           </Button>
 
           <Button
@@ -796,52 +859,81 @@ function QuizzesPageInner() {
               setLoadingAction(`edit-${quiz.id}`);
               router.push(`/dashboard/quizzes/${quiz.id}/edit`);
             }}
+            className="flex-1 rounded-xl"
             disabled={isActionLoading("edit")}
           >
             {isActionLoading("edit") ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Edit className="mr-2 h-4 w-4" />}
             Edit Quiz
           </Button>
-        </CardFooter>
-      </Card>
+        </QuizCardFooter>
+      </QuizCardFrame>
     );
   }
 
   function StudentQuizCard({ quiz }: { quiz: Quiz }) {
-    const hasAttempts = quiz.results && quiz.results.length > 0;
-    return (
-      <Card className="flex flex-col">
-        <CardHeader>
-          <div className="flex items-center justify-between">
-            <CardTitle className="flex items-center gap-2">
-              <span className="mr-2">{quiz.title}</span>
-            </CardTitle>
-            <StatusBadge quiz={quiz} />
-          </div>
-          <CardDescription>{quiz.description}</CardDescription>
-        </CardHeader>
+    const hasAttempts = !!quiz.results && quiz.results.length > 0;
+    const appealSummary = getAppealSummary(quiz);
+    const best = hasAttempts
+      ? Math.max(...quiz.results!.map((r) => (r.total ? Math.round((r.score / r.total) * 100) : 0)))
+      : null;
 
-        <CardContent className="flex-grow">
-          <div className="flex justify-between text-sm text-muted-foreground">
-            <span>{quiz.questions.length} Questions</span>
-            {hasAttempts ? (
-              <span className="flex items-center gap-1">
-                <History className="h-4 w-4" />
-                {quiz.results?.length} attempt{quiz.results?.length === 1 ? "" : "s"}
-              </span>
+    return (
+      <QuizCardFrame>
+        <QuizCover course={courseOf(quiz)}>
+          <StatusBadge quiz={quiz} />
+        </QuizCover>
+
+        <div className="flex flex-1 flex-col px-5 pb-4 pt-4">
+          <h3 className="line-clamp-2 text-lg font-bold leading-snug tracking-tight">{quiz.title}</h3>
+          {quiz.description ? <p className="mt-1 line-clamp-2 text-sm text-muted-foreground">{quiz.description}</p> : null}
+
+          <div className="mt-auto space-y-3 pt-4">
+            {best !== null && (
+              <div>
+                <div className="mb-1 flex items-center justify-between text-xs">
+                  <span className="font-medium text-muted-foreground">Best score</span>
+                  <span className="font-bold tabular-nums">{best}%</span>
+                </div>
+                <div className="h-1.5 overflow-hidden rounded-full bg-muted">
+                  <div
+                    className={`h-full rounded-full ${best >= 70 ? "bg-gradient-to-r from-emerald-500 to-emerald-400" : "bg-gradient-to-r from-accent to-amber-300"}`}
+                    style={{ width: `${best}%` }}
+                  />
+                </div>
+              </div>
+            )}
+
+            <div className="flex flex-wrap items-center gap-2">
+              <MetaChip icon={ListChecks}>{quiz.questions.length} Questions</MetaChip>
+              {hasAttempts ? (
+                <MetaChip icon={History}>
+                  {quiz.results?.length} attempt{quiz.results?.length === 1 ? "" : "s"}
+                </MetaChip>
+              ) : null}
+            </div>
+
+            {appealSummary.hasAppeal ? (
+              <div className="flex items-center justify-between rounded-xl border bg-muted/30 px-3 py-2">
+                <div className="flex items-center gap-2 text-sm font-medium">
+                  <MessageSquareWarning className="h-4 w-4 text-amber-500" />
+                  <span>Appeal Status</span>
+                </div>
+                <StudentAppealBadge quiz={quiz} />
+              </div>
             ) : null}
           </div>
-        </CardContent>
+        </div>
 
-        <CardFooter className="flex flex-col items-stretch gap-2">
+        <QuizCardFooter>
           {hasAttempts ? (
             <>
-              <Button asChild className="w-full" variant="outline">
+              <Button asChild className="flex-1 rounded-xl" variant="outline">
                 <Link href={`/quiz/${quiz.id}/results`}>
                   <BarChart className="mr-2 h-4 w-4" />
-                  View Results
+                  Results
                 </Link>
               </Button>
-              <Button asChild className="w-full">
+              <Button asChild className="flex-1 rounded-xl">
                 <Link href={`/quiz/${quiz.id}/start`}>
                   Retake Quiz
                   <ArrowRight className="ml-2 h-4 w-4" />
@@ -849,15 +941,15 @@ function QuizzesPageInner() {
               </Button>
             </>
           ) : (
-            <Button asChild className="w-full">
+            <Button asChild className="w-full rounded-xl bg-accent text-accent-foreground shadow-md shadow-accent/25 hover:bg-accent/90">
               <Link href={`/quiz/${quiz.id}/start`}>
                 Start Quiz
-                <ArrowRight className="ml-2 h-4 w-4" />
+                <ArrowRight className="ml-2 h-4 w-4 transition-transform group-hover:translate-x-1" />
               </Link>
             </Button>
           )}
-        </CardFooter>
-      </Card>
+        </QuizCardFooter>
+      </QuizCardFrame>
     );
   }
 
@@ -867,37 +959,38 @@ function QuizzesPageInner() {
     <div className="space-y-6">
       {roleIsAdmin && <BatchGradesDashboard />}
 
-      <div className="flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
-        <div>
-          <h1 className="text-3xl font-bold font-headline">Quizzes</h1>
-          <p className="text-muted-foreground">
-            {roleIsAdmin ? "Manage your quizzes here." : "Your course quizzes"}
-          </p>
-        </div>
+      <PageHeader
+        icon={ClipboardList}
+        eyebrow={roleIsAdmin ? "Manage" : "Practice"}
+        title="Quizzes"
+        description={roleIsAdmin ? "Manage your quizzes here." : "Your course quizzes"}
+        actions={
+          <>
+            {roleIsAdmin ? (
+              <Button asChild className="rounded-xl bg-accent text-accent-foreground shadow-md shadow-accent/25 hover:bg-accent/90">
+                <Link href="/dashboard/quizzes/new">
+                  <PlusCircle className="mr-2 h-4 w-4" />
+                  Create New Quiz
+                </Link>
+              </Button>
+            ) : (
+              <div className="flex items-center gap-2">
+                <Badge variant="outline" className="rounded-full px-3 py-1">
+                  Current course:&nbsp;
+                  <span className="font-semibold">
+                    {studentCourse ? studentCourse.toUpperCase() : "UNASSIGNED"}
+                  </span>
+                </Badge>
 
-        {roleIsAdmin ? (
-          <Button asChild className="bg-accent text-accent-foreground hover:bg-accent/90">
-            <Link href="/dashboard/quizzes/new">
-              <PlusCircle className="mr-2 h-4 w-4" />
-              Create New Quiz
-            </Link>
-          </Button>
-        ) : (
-          <div className="flex items-center gap-2">
-            <Badge variant="outline">
-              Current course:&nbsp;
-              <span className="font-semibold">
-                {studentCourse ? studentCourse.toUpperCase() : "UNASSIGNED"}
-              </span>
-            </Badge>
-
-            <Button variant="outline" size="sm" onClick={openReassignPanel}>
-              <RefreshCcw className="mr-2 h-4 w-4" />
-              Re-assign
-            </Button>
-          </div>
-        )}
-      </div>
+                <Button variant="outline" size="sm" onClick={openReassignPanel}>
+                  <RefreshCcw className="mr-2 h-4 w-4" />
+                  Re-assign
+                </Button>
+              </div>
+            )}
+          </>
+        }
+      />
 
       {roleIsAdmin && (
         <div className="space-y-3">
@@ -918,7 +1011,6 @@ function QuizzesPageInner() {
             </Button>
           </div>
 
-          {/* ✅ NEW: A+ sub-filter (Core 1 / Core 2) like student view */}
           {adminFilter === "a+" && (
             <Card className="border-dashed">
               <CardHeader className="pb-3">
@@ -1071,7 +1163,7 @@ function QuizzesPageInner() {
                                   <div ref={drag.innerRef} {...drag.draggableProps} className="relative">
                                     <button
                                       {...drag.dragHandleProps}
-                                      className="absolute right-2 top-2 inline-flex items-center justify-center rounded-md p-1 text-muted-foreground hover:text-foreground hover:bg-muted/50 transition"
+                                      className="absolute right-4 top-4 z-10 inline-flex h-7 w-7 cursor-grab items-center justify-center rounded-full bg-white/10 text-white/80 ring-1 ring-white/20 transition hover:bg-white/20 hover:text-white active:cursor-grabbing"
                                       aria-label="Drag to reorder"
                                       title="Drag to reorder"
                                       disabled={savingOrder}

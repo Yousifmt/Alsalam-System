@@ -51,7 +51,7 @@ export function StudentStats({ userId }: { userId: string }) {
     }, [userId]);
 
     return (
-        <Card>
+        <Card className="rounded-2xl border-border/70 shadow-sm">
             <CardHeader>
                 <CardTitle className="flex items-center gap-2"><TrendingUp className="text-accent"/> Quiz Performance Over Time</CardTitle>
                 <CardDescription>Your grades on quiz attempts.</CardDescription>

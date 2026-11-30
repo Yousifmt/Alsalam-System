@@ -24,6 +24,7 @@ import type { Student, Evaluation } from "@/lib/types";
 import { useToast } from "@/hooks/use-toast";
 import { useLoading } from "@/context/loading-context";
 import { saveEvaluation } from "@/services/evaluation-service";
+import { authFetch } from "@/lib/client-auth";
 
 /* ---------------- Types & props ---------------- */
 export type EvaluationFormProps = {
@@ -281,7 +282,7 @@ export function EvaluationForm({ student, mode = "create", initialData, disableR
         ...section2.map((c) => ({ id: `classroomSkills.${c.id}`, name: c.name, score: Number(current.classroomSkills[c.id].score) })),
         ...section3.map((c) => ({ id: `technicalSkills.${c.id}`, name: c.name, score: Number(current.technicalSkills[c.id].score) })),
       ];
-      const res = await fetch("/api/ai/generate-evaluation-notes", {
+      const res = await authFetch("/api/ai/generate-evaluation-notes", {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ criteria: forAI }),

@@ -1,7 +1,7 @@
 // Al-Salam system\src\components\dashboard\batch-grades-dashboard.tsx
 "use client";
 
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { db } from "@/lib/firebase";
 import {
@@ -34,6 +34,9 @@ import {
   BarChart3,
   AlertTriangle,
 } from "lucide-react";
+
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { format } from "date-fns";
 
 import type { QuizResult } from "@/lib/types";
 
@@ -71,6 +74,34 @@ export function BatchGradesDashboard() {
 
   const [loading, setLoading] = useState(false);
   const [roster, setRoster] = useState<Row[]>([]);
+
+  // "latest" = most recent quiz in the last N hours; "history" = every exam of the batch
+  const [tab, setTab] = useState<"latest" | "history">("latest");
+
+  type HistoryStudent = {
+    uid: string;
+    name: string;
+    email: string;
+    percent?: number; // latest official attempt
+    attempts: number;
+  };
+  type HistoryRow = {
+    students: HistoryStudent[]; // whole batch: takers (by score) then missing
+    quizId: string;
+    title: string;
+    deleted: boolean;
+    date: number; // first official attempt by anyone in the batch
+    taken: number;
+    avg: number | null; // average of each student's latest attempt
+    high: number | null;
+    low: number | null;
+  };
+  const [historyRows, setHistoryRows] = useState<HistoryRow[]>([]);
+  const [historyStudents, setHistoryStudents] = useState(0);
+  const [historyLoading, setHistoryLoading] = useState(false);
+  const [historyLoadedFor, setHistoryLoadedFor] = useState<string | null>(null);
+  const historyReq = useRef(0);
+  const [expandedQuiz, setExpandedQuiz] = useState<string | null>(null);
 
   const cutoffMs = useMemo(() => Date.now() - hours * 3600 * 1000, [hours]);
 
@@ -239,15 +270,155 @@ export function BatchGradesDashboard() {
     }
   };
 
+  /** Every exam the batch has taken: one row per quiz. */
+  const loadHistory = async () => {
+    if (!classId) return;
+    const cid = classId;
+    const myReq = ++historyReq.current;
+    setHistoryLoading(true);
+
+    try {
+      const [rosterSnap, quizzesSnap] = await Promise.all([
+        getDocs(fsQuery(collection(db, "users"), where("classId", "==", cid))),
+        getDocs(collection(db, "quizzes")),
+      ]);
+
+      const titles = new Map<string, string>();
+      quizzesSnap.forEach((d) =>
+        titles.set(d.id, String((d.data() as { title?: string })?.title ?? d.id))
+      );
+
+      const batch = rosterSnap.docs.map((sd) => {
+        const data = sd.data() as { name?: string; email?: string };
+        return { uid: sd.id, name: data.name ?? "", email: data.email ?? "" };
+      });
+
+      const byQuiz = new Map<
+        string,
+        {
+          date: number;
+          taken: number;
+          percents: number[];
+          scores: Map<string, { percent?: number; attempts: number }>;
+        }
+      >();
+
+      await Promise.all(
+        rosterSnap.docs.map(async (sd) => {
+          const sub = await getDocs(collection(db, `users/${sd.id}/quizzes`));
+          sub.forEach((qd) => {
+            const raw = (qd.data() as { results?: QuizResult[] })?.results;
+            const results = (Array.isArray(raw) ? raw : []).filter(
+              (r) => !r?.isPractice && typeof r?.date === "number"
+            );
+            if (!results.length) return;
+
+            const firstAt = Math.min(...results.map((r) => r.date));
+            const { percent } = readLatestFromResults(results);
+
+            const entry = byQuiz.get(qd.id) ?? {
+              date: firstAt,
+              taken: 0,
+              percents: [] as number[],
+              scores: new Map<string, { percent?: number; attempts: number }>(),
+            };
+            entry.date = Math.min(entry.date, firstAt);
+            entry.taken += 1;
+            if (typeof percent === "number") entry.percents.push(percent);
+            entry.scores.set(sd.id, { percent, attempts: results.length });
+            byQuiz.set(qd.id, entry);
+          });
+        })
+      );
+
+      const rows: HistoryRow[] = [...byQuiz.entries()]
+        .map(([quizId, e]) => ({
+          quizId,
+          title: titles.get(quizId) ?? "Deleted quiz",
+          deleted: !titles.has(quizId),
+          date: e.date,
+          taken: e.taken,
+          avg: e.percents.length
+            ? Math.round(e.percents.reduce((a, b) => a + b, 0) / e.percents.length)
+            : null,
+          high: e.percents.length ? Math.max(...e.percents) : null,
+          low: e.percents.length ? Math.min(...e.percents) : null,
+          students: batch
+            .map((s) => ({
+              ...s,
+              percent: e.scores.get(s.uid)?.percent,
+              attempts: e.scores.get(s.uid)?.attempts ?? 0,
+            }))
+            .sort((a, b) => {
+              const ta = a.attempts > 0 ? 0 : 1;
+              const tb = b.attempts > 0 ? 0 : 1;
+              if (ta !== tb) return ta - tb;
+              return (b.percent ?? -1) - (a.percent ?? -1);
+            }),
+        }))
+        .sort((a, b) => b.date - a.date);
+
+      if (myReq !== historyReq.current) return;
+      setHistoryRows(rows);
+      setHistoryStudents(rosterSnap.size);
+      setExpandedQuiz(null);
+      setHistoryLoadedFor(cid);
+    } catch (e: any) {
+      if (myReq !== historyReq.current) return;
+      console.error(e);
+      toast({
+        title: "Failed to load batch history",
+        description: String(e?.message ?? e),
+        variant: "destructive",
+      });
+    } finally {
+      if (myReq === historyReq.current) setHistoryLoading(false);
+    }
+  };
+
+  const exportHistoryCsv = () => {
+    const lines = [
+      ["Exam", "Date", "Took", "Students", "Average %", "Highest %", "Lowest %"].join(","),
+      ...historyRows.map((r) =>
+        [
+          safeCsv(r.title),
+          format(r.date, "yyyy-MM-dd"),
+          r.taken,
+          historyStudents,
+          r.avg ?? "",
+          r.high ?? "",
+          r.low ?? "",
+        ].join(",")
+      ),
+    ];
+    const blob = new Blob(["﻿" + lines.join("\n")], {
+      type: "text/csv;charset=utf-8",
+    });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `batch-history-${classId}.csv`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  };
+
   // ---------- Effects ----------
   useEffect(() => {
     fetchClasses().catch((e) => console.error(e));
   }, []);
 
   useEffect(() => {
-    if (classId) load();
+    if (classId && tab === "latest") load();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [classId, hours]);
+  }, [classId, hours, tab]);
+
+  // Load history only when its tab is open, and only once per class (Refresh reloads).
+  useEffect(() => {
+    if (tab === "history" && classId && historyLoadedFor !== classId) loadHistory();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tab, classId]);
 
   // ---------- Derived ----------
   const attemptedCount = useMemo(
@@ -314,17 +485,25 @@ export function BatchGradesDashboard() {
       <CardHeader className="pb-2">
         {/* Title + actions */}
         <div className="flex items-center justify-between gap-3 flex-wrap">
-          <CardTitle className="text-2xl flex items-center gap-2">
-            <BarChart3 className="h-6 w-6" /> Batch activity
-          </CardTitle>
+          <div className="flex items-center gap-3 flex-wrap">
+            <CardTitle className="text-2xl flex items-center gap-2">
+              <BarChart3 className="h-6 w-6" /> Batch activity
+            </CardTitle>
+            <Tabs value={tab} onValueChange={(v) => setTab(v as "latest" | "history")}>
+              <TabsList>
+                <TabsTrigger value="latest">Latest</TabsTrigger>
+                <TabsTrigger value="history">History</TabsTrigger>
+              </TabsList>
+            </Tabs>
+          </div>
           <div className="flex items-center gap-2">
             <Button
               variant="outline"
               size="sm"
-              onClick={load}
-              disabled={loading}
+              onClick={tab === "latest" ? load : loadHistory}
+              disabled={tab === "latest" ? loading : historyLoading}
             >
-              {loading ? (
+              {(tab === "latest" ? loading : historyLoading) ? (
                 <Loader2 className="h-4 w-4 animate-spin" />
               ) : (
                 <RefreshCcw className="h-4 w-4" />
@@ -334,8 +513,8 @@ export function BatchGradesDashboard() {
             <Button
               variant="outline"
               size="sm"
-              onClick={exportCsv}
-              disabled={!roster.length}
+              onClick={tab === "latest" ? exportCsv : exportHistoryCsv}
+              disabled={tab === "latest" ? !roster.length : !historyRows.length}
             >
               Export CSV
             </Button>
@@ -343,7 +522,13 @@ export function BatchGradesDashboard() {
         </div>
 
         {/* Controls row: Class | Hours | Detected quiz */}
-        <div className="mt-3 grid grid-cols-1 md:grid-cols-[minmax(0,1fr)_auto_minmax(0,1.6fr)] gap-2 md:gap-3 items-end">
+        <div
+          className={`mt-3 grid grid-cols-1 gap-2 md:gap-3 items-end ${
+            tab === "latest"
+              ? "md:grid-cols-[minmax(0,1fr)_auto_minmax(0,1.6fr)]"
+              : "md:grid-cols-[minmax(0,22rem)]"
+          }`}
+        >
           {/* Class select */}
           <div className="grid gap-1">
             <Label className="text-xs md:text-sm">Select batch (class)</Label>
@@ -362,7 +547,7 @@ export function BatchGradesDashboard() {
           </div>
 
           {/* Hours (narrow) */}
-          <div className="grid gap-1">
+          <div className={`grid gap-1 ${tab === "latest" ? "" : "hidden"}`}>
             <Label className="text-xs md:text-sm">Last (hours)</Label>
             <Input
               className="w-20 md:w-24 text-center"
@@ -377,7 +562,7 @@ export function BatchGradesDashboard() {
           </div>
 
           {/* Detected quiz (compact) */}
-          <div className="grid gap-1">
+          <div className={`grid gap-1 ${tab === "latest" ? "" : "hidden"}`}>
             <Label className="text-xs md:text-sm">Detected quiz</Label>
             {quizId ? (
               <div className="flex flex-wrap items-center gap-2">
@@ -403,7 +588,178 @@ export function BatchGradesDashboard() {
         </div>
       </CardHeader>
 
-      <CardContent>
+      {tab === "history" ? (
+        <CardContent>
+          <div className="rounded-md border overflow-x-auto">
+            <table className="w-full text-sm">
+              <thead className="bg-muted/50">
+                <tr>
+                  <th className="text-left px-3 py-2 font-semibold">Exam</th>
+                  <th className="text-left px-3 py-2 font-semibold">Date</th>
+                  <th className="text-left px-3 py-2 font-semibold">Took</th>
+                  <th className="text-left px-3 py-2 font-semibold">Average</th>
+                  <th className="text-left px-3 py-2 font-semibold hidden md:table-cell">
+                    High / Low
+                  </th>
+                  <th className="text-left px-3 py-2 font-semibold">Details</th>
+                </tr>
+              </thead>
+              <tbody>
+                {historyLoading ? (
+                  <tr>
+                    <td colSpan={6} className="p-6 text-center text-muted-foreground">
+                      <Loader2 className="inline h-5 w-5 animate-spin mr-2" /> Loading…
+                    </td>
+                  </tr>
+                ) : historyRows.length === 0 ? (
+                  <tr>
+                    <td colSpan={6} className="p-6 text-center text-muted-foreground">
+                      This batch has not taken any exams yet.
+                    </td>
+                  </tr>
+                ) : (
+                  historyRows.map((r) => (
+                    <React.Fragment key={r.quizId}>
+                    <tr
+                      className="
+  group border-t last:border-b border-border
+  hover:border-t-2 hover:border-b-2 last:hover:border-b-2
+  hover:border-foreground/60 dark:hover:border-foreground/50
+  transition-[border-width,border-color] duration-150
+"
+                    >
+                      <td className="px-3 py-2">
+                        <span className="group-hover:font-semibold">{r.title}</span>
+                        {r.deleted ? (
+                          <Badge variant="secondary" className="ml-2">
+                            Deleted
+                          </Badge>
+                        ) : null}
+                      </td>
+                      <td className="px-3 py-2 text-muted-foreground whitespace-nowrap">
+                        <span className="group-hover:font-semibold">
+                          {format(r.date, "d MMM yyyy")}
+                        </span>
+                      </td>
+                      <td className="px-3 py-2 whitespace-nowrap">
+                        <span className="group-hover:font-semibold">
+                          {r.taken}/{historyStudents}
+                        </span>
+                      </td>
+                      <td className="px-3 py-2">
+                        {typeof r.avg === "number" ? (
+                          <span
+                            className={`inline-flex items-center justify-center h-7 w-10 md:w-12 rounded-md ${scoreBgClass(
+                              r.avg
+                            )} group-hover:font-semibold`}
+                          >
+                            {r.avg}%
+                          </span>
+                        ) : (
+                          <span className="text-muted-foreground group-hover:font-semibold">
+                            —
+                          </span>
+                        )}
+                      </td>
+                      <td className="px-3 py-2 hidden md:table-cell text-muted-foreground">
+                        <span className="group-hover:font-semibold">
+                          {r.high != null && r.low != null ? `${r.high}% / ${r.low}%` : "—"}
+                        </span>
+                      </td>
+                      <td className="px-3 py-2">
+                        <Button
+                          variant={expandedQuiz === r.quizId ? "secondary" : "ghost"}
+                          size="sm"
+                          className="px-2"
+                          onClick={() =>
+                            setExpandedQuiz((prev) => (prev === r.quizId ? null : r.quizId))
+                          }
+                        >
+                          {expandedQuiz === r.quizId ? "Hide" : "View"}
+                        </Button>
+                      </td>
+                    </tr>
+
+                    {expandedQuiz === r.quizId ? (
+                      <tr className="bg-muted/20">
+                        <td colSpan={6} className="p-3">
+                          <div className="rounded-md border overflow-x-auto bg-background">
+                            <table className="w-full text-sm">
+                              <thead className="bg-muted/50">
+                                <tr>
+                                  <th className="text-left px-3 py-2 font-semibold">Student</th>
+                                  <th className="text-left px-3 py-2 font-semibold hidden md:table-cell">
+                                    Email
+                                  </th>
+                                  <th className="text-left px-3 py-2 font-semibold">Status</th>
+                                  <th className="text-left px-3 py-2 font-semibold">Score</th>
+                                  <th className="text-left px-3 py-2 font-semibold">Attempts</th>
+                                </tr>
+                              </thead>
+                              <tbody>
+                                {r.students.map((s) => (
+                                  <tr
+                                    key={s.uid}
+                                    className="
+  group border-t last:border-b border-border
+  hover:border-t-2 hover:border-b-2 last:hover:border-b-2
+  hover:border-foreground/60 dark:hover:border-foreground/50
+  transition-[border-width,border-color] duration-150
+"
+                                  >
+                                    <td className="px-3 py-2">
+                                      <span className="group-hover:font-semibold">
+                                        {s.name || "—"}
+                                      </span>
+                                    </td>
+                                    <td className="px-3 py-2 hidden md:table-cell text-muted-foreground">
+                                      <span className="block max-w-[360px] truncate group-hover:font-semibold">
+                                        {s.email}
+                                      </span>
+                                    </td>
+                                    <td className="px-3 py-2">
+                                      <Badge variant={s.attempts > 0 ? "default" : "secondary"}>
+                                        {s.attempts > 0 ? "Taken" : "Not Attempted"}
+                                      </Badge>
+                                    </td>
+                                    <td className="px-3 py-2">
+                                      {typeof s.percent === "number" ? (
+                                        <span
+                                          className={`inline-flex items-center justify-center h-7 w-10 md:w-12 rounded-md ${scoreBgClass(
+                                            s.percent
+                                          )} group-hover:font-semibold`}
+                                        >
+                                          {s.percent}%
+                                        </span>
+                                      ) : (
+                                        <span className="text-muted-foreground group-hover:font-semibold">
+                                          —
+                                        </span>
+                                      )}
+                                    </td>
+                                    <td className="px-3 py-2 text-muted-foreground">
+                                      <span className="group-hover:font-semibold">
+                                        {s.attempts > 0 ? s.attempts : "—"}
+                                      </span>
+                                    </td>
+                                  </tr>
+                                ))}
+                              </tbody>
+                            </table>
+                          </div>
+                        </td>
+                      </tr>
+                    ) : null}
+                    </React.Fragment>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
+        </CardContent>
+      ) : null}
+
+      <CardContent className={tab === "latest" ? "" : "hidden"}>
         {/* Summary tiles */}
         <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
           <SummaryTile

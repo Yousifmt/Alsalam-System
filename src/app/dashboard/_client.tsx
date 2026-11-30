@@ -12,7 +12,7 @@ function DashboardMainContent({ children }: PropsWithChildren) {
   const { isLoading } = useLoading();
 
   return (
-    <main className="flex-1 overflow-y-auto p-4 md:p-6 lg:p-8 relative">
+    <main className="relative flex-1 overflow-y-auto bg-[radial-gradient(ellipse_80%_50%_at_100%_0%,hsl(var(--accent)/0.06),transparent_60%),radial-gradient(ellipse_60%_40%_at_0%_100%,hsl(230_60%_50%/0.05),transparent_60%)] p-4 md:p-6 lg:p-8">
       {isLoading && (
         <div className="absolute inset-0 z-50 flex h-full w-full items-center justify-center bg-background/80 backdrop-blur-sm">
           <Loader2 className="h-8 w-8 animate-spin text-primary" />

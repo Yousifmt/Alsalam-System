@@ -1,11 +1,11 @@
-// FILE: app/(dashboard)/students/[id]/page.tsx
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import { getStudent, type Student } from "@/services/user-service";
 import { getQuizzesForUser, getQuiz } from "@/services/quiz-service";
-import type { Question, Quiz, QuizResult } from "@/lib/types";
+import { replyToQuizAppeal } from "@/services/quiz-appeal-service";
+import type { Question, Quiz, QuizResult, QuizAppeal } from "@/lib/types";
 import {
   Loader2,
   ArrowLeft,
@@ -17,6 +17,9 @@ import {
   FilePen,
   List,
   ShieldCheck,
+  MessageSquareWarning,
+  Send,
+  Clock3,
 } from "lucide-react";
 import { StudentStats } from "@/components/dashboard/student-stats";
 import {
@@ -29,6 +32,8 @@ import {
 import { Badge } from "@/components/ui/badge";
 import Link from "next/link";
 import { Button } from "@/components/ui/button";
+import { Textarea } from "@/components/ui/textarea";
+import { Separator } from "@/components/ui/separator";
 import {
   Accordion,
   AccordionContent,
@@ -36,11 +41,9 @@ import {
   AccordionTrigger,
 } from "@/components/ui/accordion";
 import { useLoading } from "@/context/loading-context";
+import { useAuth } from "@/context/auth-context";
+import { useToast } from "@/hooks/use-toast";
 
-/* ────────────────────────────────────────────────────────────────
-   NEW: course/core helpers (same behavior as quizzes page)
-   Only used for displaying the CORE tag for A+ quizzes.
-──────────────────────────────────────────────────────────────── */
 type CourseTag = "security+" | "a+" | "unassigned";
 type APlusCore = "core1" | "core2" | "unassigned";
 
@@ -65,8 +68,6 @@ function coreLabel(core: APlusCore) {
   return "UNASSIGNED CORE";
 }
 
-/* ──────────────────────────────────────────────────────────────── */
-
 const AnswerOption = ({
   option,
   isUserAnswer,
@@ -88,7 +89,7 @@ const AnswerOption = ({
       ) : isCorrectAnswer ? (
         <CheckCircle className="h-4 w-4 mr-2 text-green-500/50 flex-shrink-0" />
       ) : (
-        <div className="h-4 w-4 mr-2" /> // Placeholder for alignment
+        <div className="h-4 w-4 mr-2" />
       )}
       <span
         className={`${isUserAnswer ? "font-semibold" : ""} ${
@@ -105,6 +106,195 @@ interface LatestAttempt extends QuizResult {
   quizTitle: string;
 }
 
+function toPercent(score: number, total: number) {
+  return total > 0 ? Math.round((score / total) * 100) : 0;
+}
+
+function getPendingAppealsCount(result: QuizResult) {
+  return (result.appeals ?? []).filter((appeal) => appeal.status === "pending").length;
+}
+
+function getQuizPendingAppealsCount(quiz: Quiz) {
+  return (quiz.results ?? []).reduce((sum, result) => sum + getPendingAppealsCount(result), 0);
+}
+
+function getLatestAppeal(result: QuizResult): QuizAppeal | null {
+  const appeals = result.appeals ?? [];
+  if (!appeals.length) return null;
+  return [...appeals].sort((a, b) => b.createdAt - a.createdAt)[0];
+}
+
+function updateAppealReplyInQuizzes(
+  quizzes: Quiz[],
+  quizId: string,
+  resultDate: number,
+  appealId: string,
+  replyMessage: string,
+  repliedBy: string,
+  repliedByName?: string | null
+): Quiz[] {
+  return quizzes.map((quiz) => {
+    if (quiz.id !== quizId) return quiz;
+
+    return {
+      ...quiz,
+      results: (quiz.results ?? []).map((result) => {
+        if (result.date !== resultDate) return result;
+
+        return {
+          ...result,
+          appeals: (result.appeals ?? []).map((appeal) =>
+            appeal.id === appealId
+              ? {
+                  ...appeal,
+                  status: "replied",
+                  adminReply: {
+                    message: replyMessage,
+                    repliedAt: Date.now(),
+                    repliedBy,
+                    repliedByName: repliedByName ?? null,
+                  },
+                }
+              : appeal
+          ),
+        };
+      }),
+    };
+  });
+}
+
+function AppealReplyCard({
+  quizId,
+  quizTitle,
+  result,
+  appeal,
+  studentId,
+  adminId,
+  adminName,
+  onReplySaved,
+}: {
+  quizId: string;
+  quizTitle: string;
+  result: QuizResult;
+  appeal: QuizAppeal;
+  studentId: string;
+  adminId: string;
+  adminName?: string | null;
+  onReplySaved: (payload: {
+    quizId: string;
+    resultDate: number;
+    appealId: string;
+    replyMessage: string;
+    repliedBy: string;
+    repliedByName?: string | null;
+  }) => void;
+}) {
+  const { toast } = useToast();
+  const [reply, setReply] = useState(appeal.adminReply?.message ?? "");
+  const [saving, setSaving] = useState(false);
+
+  const canReply = !appeal.adminReply && reply.trim().length > 0;
+
+  const handleReply = async () => {
+    const clean = reply.trim();
+    if (!clean || saving) return;
+
+    try {
+      setSaving(true);
+
+      await replyToQuizAppeal({
+        quizId,
+        studentId,
+        resultDate: result.date,
+        appealId: appeal.id,
+        replyMessage: clean,
+        quizTitle,
+        repliedBy: adminId,
+        repliedByName: adminName ?? null,
+      });
+
+      onReplySaved({
+        quizId,
+        resultDate: result.date,
+        appealId: appeal.id,
+        replyMessage: clean,
+        repliedBy: adminId,
+        repliedByName: adminName ?? null,
+      });
+      toast({ title: "Reply sent", description: "The student can now see your reply." });
+    } catch (error) {
+      console.error("Failed to reply to appeal", error);
+      toast({
+        variant: "destructive",
+        title: "Failed to send reply",
+        description: error instanceof Error ? error.message : "Please try again later.",
+      });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div className="rounded-xl border bg-muted/25 p-4 space-y-4">
+      <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+        <div className="flex items-center gap-2">
+          <MessageSquareWarning className="h-5 w-5 text-amber-500" />
+          <h4 className="font-semibold">Student Appeal</h4>
+        </div>
+
+        {appeal.status === "pending" ? (
+          <Badge className="bg-amber-500 hover:bg-amber-500 gap-1 text-black">
+            <Clock3 className="h-3.5 w-3.5" />
+            Pending
+          </Badge>
+        ) : (
+          <Badge variant="outline" className="gap-1 border-emerald-500 text-emerald-600">
+            <ShieldCheck className="h-3.5 w-3.5" />
+            Replied
+          </Badge>
+        )}
+      </div>
+
+      <div className="rounded-lg border bg-background p-4">
+        <p className="text-xs text-muted-foreground mb-2">
+          Submitted on {new Date(appeal.createdAt).toLocaleString()}
+        </p>
+        <p className="whitespace-pre-wrap break-words text-sm">{appeal.message}</p>
+      </div>
+
+      {appeal.adminReply ? (
+        <div className="rounded-lg border border-emerald-500/30 bg-emerald-500/5 p-4">
+          <p className="text-xs text-muted-foreground mb-2">
+            Replied on {new Date(appeal.adminReply.repliedAt).toLocaleString()}
+          </p>
+          <p className="whitespace-pre-wrap break-words text-sm">
+            {appeal.adminReply.message}
+          </p>
+        </div>
+      ) : (
+        <div className="space-y-3">
+          <Textarea
+            value={reply}
+            onChange={(e) => setReply(e.target.value)}
+            placeholder="Write your reply to the student..."
+            className="min-h-[120px]"
+          />
+          <div className="flex justify-end">
+            <Button onClick={handleReply} disabled={!canReply || saving}>
+              {saving ? (
+                <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+              ) : (
+                <Send className="mr-2 h-4 w-4" />
+              )}
+              Send Reply
+            </Button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
 export default function StudentDetailPage() {
   const params = useParams();
   const id = params.id as string;
@@ -113,13 +303,12 @@ export default function StudentDetailPage() {
   const [quizzes, setQuizzes] = useState<Quiz[]>([]);
   const [masterQuizzes, setMasterQuizzes] = useState<Record<string, Quiz>>({});
   const [latestAttempt, setLatestAttempt] = useState<LatestAttempt | null>(null);
-
-  // NEW: average score across official attempts
   const [avgScore, setAvgScore] = useState<number | null>(null);
   const [attemptsCount, setAttemptsCount] = useState<number>(0);
 
   const [loading, setLoading] = useState(true);
   const { setIsLoading } = useLoading();
+  const { user, profile } = useAuth();
   const router = useRouter();
 
   useEffect(() => {
@@ -134,8 +323,6 @@ export default function StudentDetailPage() {
         ]);
         setStudent(studentData);
 
-        // Filter out practice results & quizzes w/ no official results
-        // NEW: normalize course/core so we can display CORE tags for A+ quizzes
         const attemptedQuizzes = (quizzesData ?? [])
           .map((q) => ({
             ...q,
@@ -147,7 +334,6 @@ export default function StudentDetailPage() {
 
         setQuizzes(attemptedQuizzes);
 
-        // Latest attempt across all quizzes
         let mostRecent: LatestAttempt | null = null;
         attemptedQuizzes.forEach((quiz) => {
           quiz.results.forEach((result) => {
@@ -158,11 +344,11 @@ export default function StudentDetailPage() {
         });
         setLatestAttempt(mostRecent);
 
-        // Average score across all official attempts
         let sumFractions = 0;
         let count = 0;
         attemptedQuizzes.forEach((q) =>
           q.results.forEach((r) => {
+            if (!(r.total > 0)) return;
             sumFractions += r.score / r.total;
             count += 1;
           }),
@@ -170,14 +356,15 @@ export default function StudentDetailPage() {
         setAttemptsCount(count);
         setAvgScore(count > 0 ? (sumFractions / count) * 100 : null);
 
-        // Fetch master quiz data to display full options for each question
         const masterQuizData: Record<string, Quiz> = {};
-        for (const quiz of attemptedQuizzes) {
-          const master = await getQuiz(quiz.id);
+        const masters = await Promise.all(
+          attemptedQuizzes.map((quiz) => getQuiz(quiz.id))
+        );
+        masters.forEach((master, i) => {
           if (master) {
-            masterQuizData[quiz.id] = master;
+            masterQuizData[attemptedQuizzes[i].id] = master;
           }
-        }
+        });
         setMasterQuizzes(masterQuizData);
       } catch (error) {
         console.error("Failed to fetch student details:", error);
@@ -197,6 +384,10 @@ export default function StudentDetailPage() {
     setIsLoading(true);
     router.push("/dashboard");
   };
+
+  const totalPendingAppeals = useMemo(() => {
+    return quizzes.reduce((sum, quiz) => sum + getQuizPendingAppealsCount(quiz), 0);
+  }, [quizzes]);
 
   if (loading) {
     return (
@@ -229,10 +420,37 @@ export default function StudentDetailPage() {
     return masterQuiz?.questions.find((q) => q.question === questionText);
   };
 
+  const handleReplySaved = ({
+    quizId,
+    resultDate,
+    appealId,
+    replyMessage,
+    repliedBy,
+    repliedByName,
+  }: {
+    quizId: string;
+    resultDate: number;
+    appealId: string;
+    replyMessage: string;
+    repliedBy: string;
+    repliedByName?: string | null;
+  }) => {
+    setQuizzes((prev) =>
+      updateAppealReplyInQuizzes(
+        prev,
+        quizId,
+        resultDate,
+        appealId,
+        replyMessage,
+        repliedBy,
+        repliedByName
+      )
+    );
+  };
+
   return (
     <div className="space-y-8">
       <div>
-        {/* HEADER: responsive layout for mobile to avoid horizontal scroll */}
         <div className="flex flex-col gap-3 mb-4 sm:flex-row sm:items-start sm:justify-between">
           <Button asChild variant="outline" size="sm" className="w-full sm:w-auto">
             <Link href="/dashboard" onClick={handleBackClick}>
@@ -263,15 +481,23 @@ export default function StudentDetailPage() {
           </div>
         </div>
 
-        <h1 className="text-3xl font-bold font-headline break-words">
-          {student.name}
-        </h1>
+        <div className="flex flex-wrap items-center gap-3">
+          <h1 className="text-3xl font-bold font-headline break-words">
+            {student.name}
+          </h1>
+
+          {totalPendingAppeals > 0 && (
+            <Badge className="bg-rose-600 hover:bg-rose-600 gap-1">
+              <MessageSquareWarning className="h-3.5 w-3.5" />
+              {totalPendingAppeals} pending appeal{totalPendingAppeals === 1 ? "" : "s"}
+            </Badge>
+          )}
+        </div>
+
         <p className="text-muted-foreground break-words">{student.email}</p>
       </div>
 
-      {/* Summary KPIs: same-size, left-aligned boxes */}
       <div className="flex flex-wrap gap-6 items-stretch">
-        {/* Latest Attempt */}
         <div className="w-full sm:w-[22rem]">
           <Card className="h-full flex flex-col">
             <CardHeader>
@@ -284,7 +510,7 @@ export default function StudentDetailPage() {
               {latestAttempt ? (
                 <>
                   <p className="text-5xl font-bold text-primary">
-                    {Math.round((latestAttempt.score / latestAttempt.total) * 100)}%
+                    {toPercent(latestAttempt.score, latestAttempt.total)}%
                   </p>
                   <p className="text-lg font-semibold mt-2">{latestAttempt.quizTitle}</p>
                   <p className="text-sm text-muted-foreground">
@@ -300,7 +526,6 @@ export default function StudentDetailPage() {
           </Card>
         </div>
 
-        {/* Average Score */}
         <div className="w-full sm:w-[22rem]">
           <Card className="h-full flex flex-col">
             <CardHeader>
@@ -335,126 +560,185 @@ export default function StudentDetailPage() {
         <h2 className="text-2xl font-bold font-headline mb-4">Official Quiz History</h2>
         {quizzes.length > 0 ? (
           <div className="space-y-4">
-            {quizzes.map((quiz) => (
-              <Card key={quiz.id}>
-                <CardHeader>
-                  {/* NEW: show course + core tag (CORE shown only for A+) */}
-                  <CardTitle className="flex flex-wrap items-center gap-2 break-words">
-                    <span className="mr-1">{quiz.title}</span>
+            {quizzes.map((quiz) => {
+              const quizPendingAppeals = getQuizPendingAppealsCount(quiz);
 
-                    <span className="inline-flex items-center gap-2 whitespace-nowrap">
-                      {courseOf(quiz) !== "unassigned" && (
-                        <Badge variant="outline" className="whitespace-nowrap">
-                          {courseOf(quiz).toUpperCase()}
-                        </Badge>
-                      )}
+              return (
+                <Card key={quiz.id}>
+                  <CardHeader>
+                    <CardTitle className="flex flex-wrap items-center gap-2 break-words">
+                      <span className="mr-1">{quiz.title}</span>
 
-                      {courseOf(quiz) === "a+" && (
-                        <Badge variant="outline" className="whitespace-nowrap">
-                          {coreLabel(coreOf(quiz))}
-                        </Badge>
-                      )}
-                    </span>
-                  </CardTitle>
+                      <span className="inline-flex items-center gap-2 whitespace-nowrap">
+                        {courseOf(quiz) !== "unassigned" && (
+                          <Badge variant="outline" className="whitespace-nowrap">
+                            {courseOf(quiz).toUpperCase()}
+                          </Badge>
+                        )}
 
-                  <CardDescription className="break-words">
-                    {quiz.description}
-                  </CardDescription>
-                </CardHeader>
+                        {courseOf(quiz) === "a+" && (
+                          <Badge variant="outline" className="whitespace-nowrap">
+                            {coreLabel(coreOf(quiz))}
+                          </Badge>
+                        )}
 
-                <CardContent>
-                  <Accordion type="single" collapsible className="w-full">
-                    <AccordionItem value="item-1">
-                      <AccordionTrigger>
-                        <div className="flex items-center gap-2">
-                          <History className="h-5 w-5 text-accent" />
-                          {quiz.results?.length} Attempt{quiz.results?.length === 1 ? "" : "s"}
-                        </div>
-                      </AccordionTrigger>
+                        {quizPendingAppeals > 0 && (
+                          <Badge className="bg-rose-600 hover:bg-rose-600 gap-1">
+                            <MessageSquareWarning className="h-3.5 w-3.5" />
+                            {quizPendingAppeals} pending
+                          </Badge>
+                        )}
+                      </span>
+                    </CardTitle>
 
-                      <AccordionContent className="pt-4 space-y-2">
-                        <Accordion type="multiple" className="w-full space-y-2">
-                          {[...(quiz.results || [])]
-                            .sort((a, b) => b.date - a.date)
-                            .map((result, index) => (
-                              <AccordionItem
-                                value={`attempt-${index}`}
-                                key={result.date}
-                                className="bg-secondary rounded-lg px-4 border-b-0"
-                              >
-                                <AccordionTrigger className="py-3 hover:no-underline">
-                                  <div className="flex flex-col gap-1 w-full sm:flex-row sm:items-center sm:justify-between">
-                                    <div className="font-medium text-left">
-                                      Attempt {quiz.results!.length - index}
-                                      <span className="ml-2 text-sm text-muted-foreground">
-                                        ({new Date(result.date).toLocaleString()})
-                                      </span>
-                                    </div>
-                                    <Badge>
-                                      {Math.round((result.score / result.total) * 100)}%
-                                    </Badge>
-                                  </div>
-                                </AccordionTrigger>
+                    <CardDescription className="break-words">
+                      {quiz.description}
+                    </CardDescription>
+                  </CardHeader>
 
-                                <AccordionContent className="pt-2 pb-4 space-y-4">
-                                  {result.answeredQuestions.map((item, qIndex) => {
-                                    const originalQuestion = findOriginalQuestion(
-                                      quiz.id,
-                                      item.question,
-                                    );
-                                    if (!originalQuestion) return null;
+                  <CardContent>
+                    <Accordion type="single" collapsible className="w-full">
+                      <AccordionItem value="item-1">
+                        <AccordionTrigger>
+                          <div className="flex items-center gap-2">
+                            <History className="h-5 w-5 text-accent" />
+                            {quiz.results?.length} Attempt{quiz.results?.length === 1 ? "" : "s"}
+                          </div>
+                        </AccordionTrigger>
 
-                                    const userAnswerArray = Array.isArray(item.userAnswer)
-                                      ? item.userAnswer
-                                      : [item.userAnswer];
-                                    const correctAnswerArray = Array.isArray(originalQuestion.answer)
-                                      ? originalQuestion.answer
-                                      : [originalQuestion.answer];
+                        <AccordionContent className="pt-4 space-y-2">
+                          <Accordion type="multiple" className="w-full space-y-2">
+                            {[...(quiz.results || [])]
+                              .sort((a, b) => b.date - a.date)
+                              .map((result, index) => {
+                                const pendingCount = getPendingAppealsCount(result);
+                                const latestAppeal = getLatestAppeal(result);
 
-                                    return (
-                                      <div
-                                        key={qIndex}
-                                        className={`p-3 rounded-lg border-l-4 ${
-                                          item.isCorrect
-                                            ? "border-green-500 bg-green-500/10"
-                                            : "border-red-500 bg-red-500/10"
-                                        }`}
-                                      >
-                                        <div className="flex items-start justify-between gap-2">
-                                          <p className="font-semibold whitespace-pre-wrap break-words">
-                                            {qIndex + 1}. {item.question}
-                                          </p>
-                                          {item.isCorrect ? (
-                                            <CheckCircle className="h-5 w-5 text-green-500 flex-shrink-0" />
-                                          ) : (
-                                            <XCircle className="h-5 w-5 text-red-500 flex-shrink-0" />
-                                          )}
+                                return (
+                                  <AccordionItem
+                                    value={`attempt-${index}`}
+                                    key={result.date}
+                                    className="bg-secondary rounded-lg px-4 border-b-0"
+                                  >
+                                    <AccordionTrigger className="py-3 hover:no-underline">
+                                      <div className="flex flex-col gap-2 w-full sm:flex-row sm:items-center sm:justify-between">
+                                        <div className="font-medium text-left">
+                                          Attempt {quiz.results!.length - index}
+                                          <span className="ml-2 text-sm text-muted-foreground">
+                                            ({new Date(result.date).toLocaleString()})
+                                          </span>
                                         </div>
 
-                                        <div className="mt-2 text-sm space-y-1">
-                                          <p className="font-medium">Options:</p>
-                                          {originalQuestion.options.map((opt) => (
-                                            <AnswerOption
-                                              key={opt}
-                                              option={opt}
-                                              isUserAnswer={userAnswerArray.includes(opt)}
-                                              isCorrectAnswer={correctAnswerArray.includes(opt)}
-                                            />
-                                          ))}
+                                        <div className="flex items-center gap-2">
+                                          {pendingCount > 0 && (
+                                            <Badge className="bg-amber-500 hover:bg-amber-500 text-black gap-1">
+                                              <Clock3 className="h-3.5 w-3.5" />
+                                              Appeal Pending
+                                            </Badge>
+                                          )}
+
+                                          {pendingCount === 0 && latestAppeal?.adminReply && (
+                                            <Badge
+                                              variant="outline"
+                                              className="gap-1 border-emerald-500 text-emerald-600"
+                                            >
+                                              <ShieldCheck className="h-3.5 w-3.5" />
+                                              Replied
+                                            </Badge>
+                                          )}
+
+                                          <Badge>
+                                            {toPercent(result.score, result.total)}%
+                                          </Badge>
                                         </div>
                                       </div>
-                                    );
-                                  })}
-                                </AccordionContent>
-                              </AccordionItem>
-                            ))}
-                        </Accordion>
-                      </AccordionContent>
-                    </AccordionItem>
-                  </Accordion>
-                </CardContent>
-              </Card>
-            ))}
+                                    </AccordionTrigger>
+
+                                    <AccordionContent className="pt-2 pb-4 space-y-4">
+                                      {result.answeredQuestions.map((item, qIndex) => {
+                                        const originalQuestion = findOriginalQuestion(
+                                          quiz.id,
+                                          item.question,
+                                        );
+                                        if (!originalQuestion) return null;
+
+                                        const userAnswerArray = Array.isArray(item.userAnswer)
+                                          ? item.userAnswer
+                                          : [item.userAnswer];
+                                        const correctAnswerArray = Array.isArray(originalQuestion.answer)
+                                          ? originalQuestion.answer
+                                          : [originalQuestion.answer];
+
+                                        return (
+                                          <div
+                                            key={qIndex}
+                                            className={`p-3 rounded-lg border-l-4 ${
+                                              item.isCorrect
+                                                ? "border-green-500 bg-green-500/10"
+                                                : "border-red-500 bg-red-500/10"
+                                            }`}
+                                          >
+                                            <div className="flex items-start justify-between gap-2">
+                                              <p className="font-semibold whitespace-pre-wrap break-words">
+                                                {qIndex + 1}. {item.question}
+                                              </p>
+                                              {item.isCorrect ? (
+                                                <CheckCircle className="h-5 w-5 text-green-500 flex-shrink-0" />
+                                              ) : (
+                                                <XCircle className="h-5 w-5 text-red-500 flex-shrink-0" />
+                                              )}
+                                            </div>
+
+                                            <div className="mt-2 text-sm space-y-1">
+                                              <p className="font-medium">Options:</p>
+                                              {originalQuestion.options.map((opt) => (
+                                                <AnswerOption
+                                                  key={opt}
+                                                  option={opt}
+                                                  isUserAnswer={userAnswerArray.includes(opt)}
+                                                  isCorrectAnswer={correctAnswerArray.includes(opt)}
+                                                />
+                                              ))}
+                                            </div>
+                                          </div>
+                                        );
+                                      })}
+
+                                      {(result.appeals ?? []).length > 0 ? (
+                                        <>
+                                          <Separator />
+                                          <div className="space-y-4">
+                                            {(result.appeals ?? [])
+                                              .slice()
+                                              .sort((a, b) => b.createdAt - a.createdAt)
+                                              .map((appeal) => (
+                                                <AppealReplyCard
+                                                  key={appeal.id}
+                                                  quizId={quiz.id}
+                                                  quizTitle={quiz.title}
+                                                  result={result}
+                                                  appeal={appeal}
+                                                  studentId={id}
+                                                  adminId={user?.uid ?? "admin"}
+                                                  adminName={profile?.name ?? user?.displayName ?? "Admin"}
+                                                  onReplySaved={handleReplySaved}
+                                                />
+                                              ))}
+                                          </div>
+                                        </>
+                                      ) : null}
+                                    </AccordionContent>
+                                  </AccordionItem>
+                                );
+                              })}
+                          </Accordion>
+                        </AccordionContent>
+                      </AccordionItem>
+                    </Accordion>
+                  </CardContent>
+                </Card>
+              );
+            })}
           </div>
         ) : (
           <Card>

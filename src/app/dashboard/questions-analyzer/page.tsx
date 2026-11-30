@@ -1,32 +1,16 @@
-// FILE: app/dashboard/questions-analyzer/page.tsx
 "use client";
 
 import { useEffect, useState } from "react";
-import Link from "next/link";
-import { motion, type Variants } from "framer-motion";
 import { useAuth } from "@/context/auth-context";
 import { db } from "@/lib/firebase";
 import { doc, getDoc, updateDoc } from "firebase/firestore";
 
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Loader2, Shield, Cpu } from "lucide-react";
-
-/* ────────────────────────────────────────────────────────────────────────────
-   Animations
-──────────────────────────────────────────────────────────────────────────── */
-const container: Variants = {
-  hidden: { opacity: 0 },
-  visible: { opacity: 1, transition: { type: "tween", staggerChildren: 0.12, delayChildren: 0.1 } },
-};
-
-const itemUp: Variants = {
-  hidden: { opacity: 0, y: 18 },
-  visible: { opacity: 1, y: 0, transition: { type: "tween", duration: 0.45, ease: [0.22, 0.61, 0.36, 1] } },
-};
+import { BrainCircuit, Cpu, ExternalLink, Loader2, Shield } from "lucide-react";
+import { IconTile } from "@/components/dashboard/page-header";
 
 /* ────────────────────────────────────────────────────────────────────────────
    Course + password setup (same codes used elsewhere)
@@ -36,6 +20,26 @@ const COURSE_PASSWORDS: Record<StudentCourseTag, string> = {
   "security+": "sy0-701",
   "a+": "202-1201",
 };
+
+const ANALYSERS: {
+  id: StudentCourseTag;
+  name: string;
+  href: string;
+  icon: typeof Shield;
+}[] = [
+  {
+    id: "security+",
+    name: "Security+",
+    href: "https://al-salam-questions-analyzer.vercel.app/",
+    icon: Shield,
+  },
+  {
+    id: "a+",
+    name: "A+",
+    href: "https://al-salam-questions-analyzer-a.vercel.app/",
+    icon: Cpu,
+  },
+];
 
 export default function QuestionsAnalyzerPage() {
   const { role, user } = useAuth();
@@ -56,7 +60,7 @@ export default function QuestionsAnalyzerPage() {
       try {
         if (role === "student" && user) {
           const snap = await getDoc(doc(db, "users", user.uid));
-          const data = snap.exists() ? (snap.data() as any) : {};
+          const data: { courseTag?: string } = snap.exists() ? (snap.data() as { courseTag?: string }) : {};
           const tag = data?.courseTag;
           if (tag === "security+" || tag === "a+") {
             setCourseTag(tag);
@@ -97,162 +101,104 @@ export default function QuestionsAnalyzerPage() {
 
   const isSecurityStudent = role === "student" && courseTag === "security+";
   const isAPlusStudent = role === "student" && courseTag === "a+";
+  const visible = ANALYSERS.filter((a) => role === "admin" || (a.id === "security+" && isSecurityStudent) || (a.id === "a+" && isAPlusStudent));
 
   return (
-    <motion.div
-      className="min-h-[60vh] flex flex-col items-center justify-center text-center space-y-10"
-      variants={container}
-      initial="hidden"
-      animate="visible"
-    >
-      <motion.h1 className="font-headline text-4xl sm:text-5xl font-extrabold" variants={itemUp}>
-        <span className="text-accent">Al-Salam</span>{" "}
-        <span className="font-normal text-black dark:text-white">Questions Analyser</span>
-      </motion.h1>
+    <div className="flex min-h-[calc(100vh-10rem)] flex-col items-center justify-center py-8">
+      <div className="w-full max-w-3xl text-center">
+        {/* title */}
+        <div className="mx-auto mb-10 flex max-w-xl flex-col items-center">
+          <IconTile icon={BrainCircuit} className="h-16 w-16 rounded-[1.25rem] [&>svg]:h-8 [&>svg]:w-8" />
+          <p className="mt-6 text-[11px] font-semibold uppercase tracking-[0.25em] text-accent">Al-Salam</p>
+          <h1 className="mt-1 font-headline text-3xl font-bold tracking-tight md:text-4xl">Questions Analyser</h1>
+          <div className="mx-auto mt-4 h-px w-16 bg-gradient-to-r from-transparent via-accent to-transparent" />
+          <p className="mt-4 text-muted-foreground">Open the analyser for your course. It opens in a new tab.</p>
+        </div>
 
-      {/* If the student hasn't chosen a course yet, show the SAME chooser UX used elsewhere */}
-      {role === "student" && !loading && showChooser ? (
-        <motion.div className="w-full max-w-2xl" variants={itemUp}>
-          <Card>
-            <CardHeader>
-              <CardTitle>Choose Your Course</CardTitle>
-              <CardDescription>
-                Select your course and enter the access code once. It will be saved to your profile.
-              </CardDescription>
-            </CardHeader>
-            <CardContent className="flex flex-col gap-3 sm:flex-row">
-              <Button
-                className="flex-1"
-                onClick={() => {
-                  setPendingCourse("security+");
-                  setPwInput("");
-                  setPwDialogOpen(true);
-                }}
-              >
-                <Shield className="mr-2 h-4 w-4" />
-                Security+
-              </Button>
-              <Button
-                className="flex-1"
-                onClick={() => {
-                  setPendingCourse("a+");
-                  setPwInput("");
-                  setPwDialogOpen(true);
-                }}
-              >
-                <Cpu className="mr-2 h-4 w-4" />
-                A+
-              </Button>
-            </CardContent>
-          </Card>
+        {role === "student" && loading ? (
+          <div className="flex h-32 items-center justify-center">
+            <Loader2 className="h-7 w-7 animate-spin text-accent" />
+          </div>
+        ) : role === "student" && showChooser ? (
+          /* the student has not chosen a course yet */
+          <div className="mx-auto w-full max-w-xl rounded-3xl border border-border/70 bg-card p-8 shadow-xl shadow-[hsl(230_50%_25%/0.08)]">
+            <h2 className="font-headline text-lg font-bold">Choose Your Course</h2>
+            <p className="mt-1 text-sm text-muted-foreground">Select your course and enter the access code once. It will be saved to your profile.</p>
+            <div className="mt-6 flex flex-col gap-3 sm:flex-row">
+              {ANALYSERS.map((a) => (
+                <Button
+                  key={a.id}
+                  className="h-12 flex-1 rounded-xl"
+                  onClick={() => {
+                    setPendingCourse(a.id);
+                    setPwInput("");
+                    setPwDialogOpen(true);
+                  }}
+                >
+                  <a.icon className="mr-2 h-4 w-4" />
+                  {a.name}
+                </Button>
+              ))}
+            </div>
 
-          {/* Password dialog */}
-          <Dialog open={pwDialogOpen} onOpenChange={setPwDialogOpen}>
-            <DialogContent>
-              <DialogHeader>
-                <DialogTitle>
-                  Enter Access Code ({pendingCourse === "a+" ? "A+" : "Security+"})
-                </DialogTitle>
-              </DialogHeader>
-              <div className="space-y-2">
-                <Label htmlFor="course-code">Code (case-insensitive)</Label>
-                <Input
-                  id="course-code"
-                  placeholder={pendingCourse === "a+" ? "202-1201" : "sy0-701"}
-                  value={pwInput}
-                  onChange={(e) => setPwInput(e.target.value)}
-                  onKeyDown={(e) => e.key === "Enter" && submitPassword()}
-                  autoFocus
+            {/* access code dialog */}
+            <Dialog open={pwDialogOpen} onOpenChange={setPwDialogOpen}>
+              <DialogContent>
+                <DialogHeader>
+                  <DialogTitle>Enter Access Code ({pendingCourse === "a+" ? "A+" : "Security+"})</DialogTitle>
+                </DialogHeader>
+                <div className="space-y-2">
+                  <Label htmlFor="course-code">Code (case-insensitive)</Label>
+                  <Input
+                    id="course-code"
+                    placeholder={pendingCourse === "a+" ? "202-1201" : "sy0-701"}
+                    value={pwInput}
+                    onChange={(e) => setPwInput(e.target.value)}
+                    onKeyDown={(e) => e.key === "Enter" && submitPassword()}
+                    autoFocus
+                  />
+                </div>
+                <DialogFooter>
+                  <Button variant="outline" onClick={() => setPwDialogOpen(false)}>
+                    Cancel
+                  </Button>
+                  <Button onClick={submitPassword} disabled={pwSubmitting}>
+                    {pwSubmitting ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null}
+                    Unlock
+                  </Button>
+                </DialogFooter>
+              </DialogContent>
+            </Dialog>
+          </div>
+        ) : visible.length === 0 ? (
+          <p className="text-sm text-muted-foreground">No analyser is available for your account yet.</p>
+        ) : (
+          /* the analyser(s) this user can open */
+          <div className={`mx-auto grid w-full gap-6 ${visible.length > 1 ? "sm:grid-cols-2" : "max-w-sm"}`}>
+            {visible.map((a) => (
+              <a
+                key={a.id}
+                href={a.href}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="group relative flex flex-col items-center overflow-hidden rounded-3xl border border-border/70 bg-card px-8 pb-8 pt-10 shadow-sm transition-all duration-300 hover:-translate-y-1 hover:border-accent/40 hover:shadow-2xl hover:shadow-[hsl(230_50%_25%/0.12)]"
+              >
+                <span
+                  aria-hidden
+                  className="absolute inset-x-0 top-0 h-1 bg-gradient-to-r from-[hsl(230_50%_28%)] via-accent to-[hsl(230_50%_28%)] opacity-70 transition-opacity group-hover:opacity-100"
                 />
-              </div>
-              <DialogFooter>
-                <Button variant="outline" onClick={() => setPwDialogOpen(false)}>
-                  Cancel
-                </Button>
-                <Button onClick={submitPassword} disabled={pwSubmitting}>
-                  {pwSubmitting ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null}
-                  Unlock
-                </Button>
-              </DialogFooter>
-            </DialogContent>
-          </Dialog>
-        </motion.div>
-      ) : (
-        // Otherwise, show the analyzer button accordingly
-        <motion.div variants={itemUp}>
-  {role === "admin" ? (
-    // ADMIN: show BOTH buttons with staggered animation
-    <motion.div variants={container} className="flex flex-col items-center gap-3">
-      <motion.div variants={itemUp}>
-        <Button
-          asChild
-          className="bg-blue-900 text-white px-6 py-4 text-base rounded-md shadow-md hover:bg-blue-800 hover:shadow-lg transition-all duration-200"
-        >
-          <Link
-            href="https://al-salam-questions-analyzer.vercel.app/"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            Security+ Analyser
-          </Link>
-        </Button>
-      </motion.div>
-
-      <motion.div variants={itemUp}>
-        <Button
-          asChild
-          className="bg-blue-900 text-white px-6 py-4 text-base rounded-md shadow-md hover:bg-blue-800 hover:shadow-lg transition-all duration-200"
-        >
-          <Link
-            href="https://al-salam-questions-analyzer-a.vercel.app/"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            A+ Analyser
-          </Link>
-        </Button>
-      </motion.div>
-    </motion.div>
-  ) : (
-    // STUDENTS: keep existing behavior, but ensure each button keeps its animation
-    <>
-      {isSecurityStudent && (
-        <motion.div variants={itemUp}>
-          <Button
-            asChild
-            className="bg-blue-900 text-white px-6 py-4 text-base rounded-md shadow-md hover:bg-blue-800 hover:shadow-lg transition-all duration-200"
-          >
-            <Link
-              href="https://al-salam-questions-analyzer.vercel.app/"
-              target="_blank"
-              rel="noopener noreferrer"
-            >
-              Security+ Analyser
-            </Link>
-          </Button>
-        </motion.div>
-      )}
-
-      {isAPlusStudent && (
-        <motion.div variants={itemUp}>
-          <Button
-            asChild
-            className="bg-blue-900 text-white px-6 py-4 text-base rounded-md shadow-md hover:bg-blue-800 hover:shadow-lg transition-all duration-200"
-          >
-            <Link
-              href="https://al-salam-questions-analyzer-a.vercel.app/"
-              target="_blank"
-              rel="noopener noreferrer"
-            >
-              A+ Analyser
-            </Link>
-          </Button>
-        </motion.div>
-      )}
-    </>
-  )}
-</motion.div>
-      )}
-    </motion.div>
+                <IconTile icon={a.icon} className="h-14 w-14 [&>svg]:h-7 [&>svg]:w-7" />
+                <span className="mt-5 font-headline text-xl font-bold tracking-tight">{a.name}</span>
+                <span className="mt-1 text-sm text-muted-foreground">Questions Analyser</span>
+                <span className="mt-7 inline-flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-primary text-sm font-semibold text-primary-foreground shadow-md transition-colors group-hover:bg-accent group-hover:text-accent-foreground">
+                  Open analyser
+                  <ExternalLink className="h-4 w-4" />
+                </span>
+              </a>
+            ))}
+          </div>
+        )}
+      </div>
+    </div>
   );
 }

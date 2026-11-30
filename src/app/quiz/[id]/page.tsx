@@ -1,12 +1,10 @@
 // FILE: src/app/quiz/[id]/page.tsx
 // Purpose: Make the quiz runner page *simple and stable* so it never bounces back.
-// - No role checks or client Firestore calls on the server.
-// - Just load the quiz and render the runner. Practice/normal decided by ?mode.
-// - Mark as dynamic and no-store to avoid any caching weirdness.
+// - The quiz is loaded in the browser as the signed-in user (QuizLoader), because
+//   the Firestore rules only serve quizzes to signed-in, active accounts.
+// - Practice/normal decided by ?mode.
 
-import { notFound } from "next/navigation";
-import { QuizDisplay } from "@/components/quiz/quiz-display";
-import { getQuiz } from "@/services/quiz-service";
+import { QuizLoader } from "./quiz-loader";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -24,8 +22,5 @@ export default async function QuizPage({
   const modeParam = Array.isArray(sp.mode) ? sp.mode[0] : sp.mode;
   const isPractice = modeParam === "practice";
 
-  const quiz = await getQuiz(id);
-  if (!quiz) notFound();
-
-  return <QuizDisplay quiz={quiz} isPractice={isPractice} />;
+  return <QuizLoader id={id} isPractice={isPractice} />;
 }

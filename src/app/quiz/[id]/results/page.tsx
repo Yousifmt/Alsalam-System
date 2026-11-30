@@ -21,6 +21,8 @@ import {
 } from "@/components/ui/accordion";
 import { Badge } from "@/components/ui/badge";
 import { Alert, AlertTitle, AlertDescription } from "@/components/ui/alert";
+import { Textarea } from "@/components/ui/textarea";
+import { Separator } from "@/components/ui/separator";
 
 import {
   CheckCircle,
@@ -29,16 +31,27 @@ import {
   RefreshCw,
   Loader2,
   Beaker,
+  MessageSquareWarning,
+  Send,
+  Clock3,
+  ShieldCheck,
 } from "lucide-react";
 
-import type { Quiz, QuizResult, Question, ScoringConfig } from "@/lib/types";
+import type {
+  Quiz,
+  QuizResult,
+  Question,
+  ScoringConfig,
+  QuizAppeal,
+} from "@/lib/types";
 import { useAuth } from "@/context/auth-context";
+import { useToast } from "@/hooks/use-toast";
 import {
   getQuizForUser,
   getQuiz,
   getLatestPracticeAttempt,
 } from "@/services/quiz-service";
-
+import { submitQuizAppeal } from "@/services/quiz-appeal-service";
 /* ========================= Score Meta + Thresholds ========================= */
 
 type ScoreMode = "percent" | "comptia900";
@@ -84,7 +97,6 @@ function computeScoreMeta(
     else status = "fail";
   }
 
-  // Per your requirement: warn is yellow bar, but text is still "Failed"
   const labelText = status === "pass" ? "Pass" : "Failed";
   const subtitle =
     status === "pass"
@@ -116,7 +128,54 @@ function computeScoreMeta(
   };
 }
 
-/* ========================= Pro Gauge (Screenshot-Style) ========================= */
+/* ========================= Helpers ========================= */
+
+function buildAppealId() {
+  if (typeof crypto !== "undefined" && "randomUUID" in crypto) {
+    return crypto.randomUUID();
+  }
+  return `appeal_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+}
+
+function getLatestAppeal(result: QuizResult): QuizAppeal | null {
+  const appeals = result.appeals ?? [];
+  if (!appeals.length) return null;
+  return [...appeals].sort((a, b) => b.createdAt - a.createdAt)[0];
+}
+
+function updateResultAppealInQuiz(
+  quiz: Quiz | null,
+  resultDate: number,
+  appeal: QuizAppeal
+): Quiz | null {
+  if (!quiz) return quiz;
+
+  return {
+    ...quiz,
+    results: (quiz.results ?? []).map((result) =>
+      result.date === resultDate
+        ? {
+            ...result,
+            appeals: [...(result.appeals ?? []), appeal],
+          }
+        : result
+    ),
+  };
+}
+
+function updateResultAppealInResult(
+  result: QuizResult | null,
+  resultDate: number,
+  appeal: QuizAppeal
+): QuizResult | null {
+  if (!result || result.date !== resultDate) return result;
+  return {
+    ...result,
+    appeals: [...(result.appeals ?? []), appeal],
+  };
+}
+
+/* ========================= Pro Gauge ========================= */
 
 function GradeGauge({
   value,
@@ -129,11 +188,8 @@ function GradeGauge({
   status: ScoreStatus;
   minOverride?: number;
 }) {
-  // ✅ FIX: default left label is always 0 (no 300 anymore)
   const min = typeof minOverride === "number" ? minOverride : 0;
-
   const max = mode === "comptia900" ? 900 : 100;
-
   const clamped = Math.min(max, Math.max(min, value));
   const progress = (clamped - min) / Math.max(1, max - min);
 
@@ -142,15 +198,6 @@ function GradeGauge({
   const r = 110;
   const strokeW = 18;
   const d = `M ${cx - r} ${cy} A ${r} ${r} 0 0 1 ${cx + r} ${cy}`;
-
-  const theta = Math.PI * (1 - progress);
-  const pointerOut = 16;
-  const tipX = cx + (r + pointerOut) * Math.cos(theta);
-  const tipY = cy - (r + pointerOut) * Math.sin(theta);
-
-  const triW = 10;
-  const triH = 10;
-  const angleDeg = (theta * 180) / Math.PI;
 
   const grad = getGradStops(status);
 
@@ -191,8 +238,6 @@ function GradeGauge({
           pathLength={100}
           strokeDasharray={`${progress * 100} 100`}
         />
-
-        
 
         <text
           x={cx - r}
@@ -253,13 +298,180 @@ const AnswerOption = ({
   );
 };
 
+/* ========================= Appeal Block ========================= */
+
+function AppealStatusBadge({ result }: { result: QuizResult }) {
+  const appeal = getLatestAppeal(result);
+  if (!appeal) return null;
+
+  if (appeal.status === "pending") {
+    return (
+      <Badge variant="secondary" className="gap-1">
+        <Clock3 className="h-3.5 w-3.5" />
+        Appeal Pending
+      </Badge>
+    );
+  }
+
+  return (
+    <Badge variant="outline" className="gap-1 border-emerald-500 text-emerald-600">
+      <ShieldCheck className="h-3.5 w-3.5" />
+      Replied
+    </Badge>
+  );
+}
+
+function AttemptAppealSection({
+  quizId,
+  quizTitle,
+  result,
+  userId,
+  studentName,
+  disabled,
+  onAppealSubmitted,
+}: {
+  quizId: string;
+  quizTitle: string;
+  result: QuizResult;
+  userId: string;
+  studentName?: string | null;
+  disabled?: boolean;
+  onAppealSubmitted: (appeal: QuizAppeal, resultDate: number) => void;
+}) {
+  const { toast } = useToast();
+  const existingAppeal = getLatestAppeal(result);
+  const [message, setMessage] = useState("");
+  const [submitting, setSubmitting] = useState(false);
+
+  const canSubmit = !existingAppeal && !disabled;
+
+  const handleSubmitAppeal = async () => {
+    const clean = message.trim();
+    if (!clean || !userId || submitting) return;
+
+    const newAppeal: QuizAppeal = {
+      id: buildAppealId(),
+      message: clean,
+      createdAt: Date.now(),
+      studentId: userId,
+      studentName: studentName ?? null,
+      status: "pending",
+      adminReply: null,
+    };
+
+    try {
+      setSubmitting(true);
+
+      await submitQuizAppeal({
+        quizId,
+        resultDate: result.date,
+        appeal: newAppeal,
+        quizTitle,
+      });
+
+      onAppealSubmitted(newAppeal, result.date);
+      setMessage("");
+      toast({
+        title: "Appeal submitted",
+        description: "Your appeal has been sent to the admin.",
+      });
+    } catch (error) {
+      console.error("Failed to submit appeal", error);
+      toast({
+        variant: "destructive",
+        title: "Failed to submit appeal",
+        description:
+          error instanceof Error ? error.message : "Please try again later.",
+      });
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <div className="mt-5 rounded-xl border bg-muted/30 p-4 space-y-4">
+      <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+        <div className="flex items-center gap-2">
+          <MessageSquareWarning className="h-5 w-5 text-amber-500" />
+          <h4 className="font-semibold">Appeal</h4>
+        </div>
+        <AppealStatusBadge result={result} />
+      </div>
+
+      {!existingAppeal ? (
+        <div className="space-y-3">
+          <p className="text-sm text-muted-foreground">
+            If you believe this attempt needs review, write your appeal here and send it to the admin.
+          </p>
+          <Textarea
+            value={message}
+            onChange={(e) => setMessage(e.target.value)}
+            placeholder="Write your appeal message here..."
+            className="min-h-[120px]"
+            disabled={!canSubmit}
+          />
+          <div className="flex justify-end">
+            <Button
+              onClick={handleSubmitAppeal}
+              disabled={!message.trim() || !canSubmit || submitting}
+            >
+              {submitting ? (
+                <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+              ) : (
+                <Send className="mr-2 h-4 w-4" />
+              )}
+              Submit Appeal
+            </Button>
+          </div>
+        </div>
+      ) : (
+        <div className="space-y-4">
+          <div className="rounded-lg border bg-background p-4">
+            <p className="text-xs text-muted-foreground mb-2">
+              Submitted on {new Date(existingAppeal.createdAt).toLocaleString()}
+            </p>
+            <p className="whitespace-pre-wrap break-words text-sm">
+              {existingAppeal.message}
+            </p>
+          </div>
+
+          {existingAppeal.adminReply ? (
+            <div className="rounded-lg border border-emerald-500/30 bg-emerald-500/5 p-4">
+              <div className="flex items-center gap-2 mb-2">
+                <ShieldCheck className="h-4 w-4 text-emerald-600" />
+                <p className="font-medium text-emerald-700 dark:text-emerald-400">
+                  Admin Reply
+                </p>
+              </div>
+              <p className="text-xs text-muted-foreground mb-2">
+                Replied on {new Date(existingAppeal.adminReply.repliedAt).toLocaleString()}
+              </p>
+              <p className="whitespace-pre-wrap break-words text-sm">
+                {existingAppeal.adminReply.message}
+              </p>
+            </div>
+          ) : (
+            <Alert className="border-amber-300 bg-amber-50 dark:bg-amber-950/30">
+              <Clock3 className="h-4 w-4 text-amber-600" />
+              <AlertTitle>Waiting for admin reply</AlertTitle>
+              <AlertDescription>
+                Your appeal has been sent successfully and is currently under review.
+              </AlertDescription>
+            </Alert>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
 /* ========================= Page ========================= */
 
 export default function ResultsPage() {
   const router = useRouter();
   const params = useParams();
   const searchParams = useSearchParams();
-  const { user } = useAuth();
+  const { user, profile } = useAuth();
 
   const id = params.id as string;
   const fromPractice = searchParams.get("practice") === "true";
@@ -317,8 +529,17 @@ export default function ResultsPage() {
 
   const scoreMeta = useMemo(() => {
     if (!masterQuiz || !latestResult) return null;
-    return computeScoreMeta(latestResult.score, latestResult.total, masterQuiz.scoring);
+    return computeScoreMeta(
+      latestResult.score,
+      latestResult.total,
+      masterQuiz.scoring
+    );
   }, [masterQuiz, latestResult]);
+
+  const handleAppealSubmitted = (appeal: QuizAppeal, resultDate: number) => {
+    setQuiz((prev) => updateResultAppealInQuiz(prev, resultDate, appeal));
+    setLatestResult((prev) => updateResultAppealInResult(prev, resultDate, appeal));
+  };
 
   if (loading) {
     return (
@@ -337,7 +558,10 @@ export default function ResultsPage() {
             <CardTitle>Result Not Found</CardTitle>
           </CardHeader>
           <CardContent>
-            <p>The result for this quiz could not be found. It might not have been completed yet.</p>
+            <p>
+              The result for this quiz could not be found. It might not have been
+              completed yet.
+            </p>
             <Button asChild className="mt-4">
               <Link href="/dashboard/quizzes">Return to Quizzes</Link>
             </Button>
@@ -355,7 +579,6 @@ export default function ResultsPage() {
     ? [...quiz.results].sort((a, b) => b.date - a.date)
     : [];
 
-  // ✅ Label color rule: Pass green, Failed red (never yellow)
   const labelColorClass =
     scoreMeta.status === "pass"
       ? "text-emerald-600 dark:text-emerald-400"
@@ -364,7 +587,6 @@ export default function ResultsPage() {
   const gaugeValue =
     scoreMeta.mode === "percent" ? scoreMeta.pct100 : scoreMeta.pts900;
 
-  // ✅ FIX: left label should be 0, so always pass 0
   const minOverride = 0;
 
   return (
@@ -373,7 +595,9 @@ export default function ResultsPage() {
         <Card className="shadow-2xl">
           <CardHeader className="text-center border-b">
             <p className="text-sm text-muted-foreground">Results for</p>
-            <CardTitle className="text-3xl font-bold font-headline">{title}</CardTitle>
+            <CardTitle className="text-3xl font-bold font-headline">
+              {title}
+            </CardTitle>
             <CardDescription>Great job on completing the quiz!</CardDescription>
           </CardHeader>
 
@@ -388,12 +612,12 @@ export default function ResultsPage() {
                   Practice Mode Results
                 </AlertTitle>
                 <AlertDescription className="text-blue-700 dark:text-blue-400">
-                  You are viewing the results of a practice attempt. This score has not been saved to your official record.
+                  You are viewing the results of a practice attempt. This score has
+                  not been saved to your official record.
                 </AlertDescription>
               </Alert>
             )}
 
-            {/* ========================= Latest Attempt ========================= */}
             <div className="p-8 bg-background rounded-2xl border shadow-sm">
               <div className="mx-auto max-w-[520px] text-center">
                 <div className="relative mx-auto w-[380px] max-w-full">
@@ -404,7 +628,6 @@ export default function ResultsPage() {
                     minOverride={minOverride}
                   />
 
-                  {/* Overlay inside arc */}
                   <div className="absolute left-1/2 top-[56%] -translate-x-1/2 -translate-y-1/2 w-full px-6">
                     <div className="mx-auto w-full max-w-[260px] text-center">
                       <div className="pt-16">
@@ -451,8 +674,12 @@ export default function ResultsPage() {
               </div>
             </div>
 
-            {/* ========================= Attempts History ========================= */}
-            <Accordion type="single" collapsible className="w-full" defaultValue="attempt-history">
+            <Accordion
+              type="single"
+              collapsible
+              className="w-full"
+              defaultValue="attempt-history"
+            >
               <AccordionItem value="attempt-history">
                 <AccordionTrigger className="text-xl font-bold font-headline">
                   Review Attempts
@@ -460,8 +687,16 @@ export default function ResultsPage() {
                 <AccordionContent className="pt-4 space-y-2">
                   <Accordion type="multiple" className="w-full space-y-2">
                     {allResultsSorted.map((result, index) => {
-                      const pct = Math.round((result.score / result.total) * 100);
-                      const meta = computeScoreMeta(result.score, result.total, scoring);
+                      const pct =
+                        result.total > 0
+                          ? Math.round((result.score / result.total) * 100)
+                          : 0;
+                      const meta = computeScoreMeta(
+                        result.score,
+                        result.total,
+                        scoring
+                      );
+                      const appeal = getLatestAppeal(result);
 
                       return (
                         <AccordionItem
@@ -470,29 +705,37 @@ export default function ResultsPage() {
                           className="bg-background/50 rounded-lg px-4 border"
                         >
                           <AccordionTrigger className="py-3 hover:no-underline">
-                            <div className="flex justify-between items-center w-full">
-                              <div className="font-medium">
+                            <div className="flex w-full flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+                              <div className="font-medium text-left">
                                 Attempt {allResultsSorted.length - index}
                                 <span className="ml-2 text-sm text-muted-foreground">
                                   ({new Date(result.date).toLocaleString()})
                                 </span>
                               </div>
-                              <Badge>
-                                {pct}%{meta.badgeExtra ? ` • ${meta.badgeExtra}` : ""}
-                              </Badge>
+
+                              <div className="flex items-center gap-2">
+                                {appeal ? <AppealStatusBadge result={result} /> : null}
+                                <Badge>
+                                  {pct}%{meta.badgeExtra ? ` • ${meta.badgeExtra}` : ""}
+                                </Badge>
+                              </div>
                             </div>
                           </AccordionTrigger>
 
                           <AccordionContent className="pt-2 pb-4 space-y-4">
                             {result.answeredQuestions.map((item, qIndex) => {
-                              const originalQuestion = findOriginalQuestion(item.question);
+                              const originalQuestion = findOriginalQuestion(
+                                item.question
+                              );
                               if (!originalQuestion) return null;
 
                               const userAnswerArray = Array.isArray(item.userAnswer)
                                 ? item.userAnswer
                                 : [item.userAnswer];
 
-                              const correctAnswerArray = Array.isArray(originalQuestion.answer)
+                              const correctAnswerArray = Array.isArray(
+                                originalQuestion.answer
+                              )
                                 ? originalQuestion.answer
                                 : [originalQuestion.answer];
 
@@ -530,6 +773,20 @@ export default function ResultsPage() {
                                 </div>
                               );
                             })}
+
+                            {!result.isPractice && user ? (
+                              <>
+                                <Separator />
+                                <AttemptAppealSection
+                                  quizId={masterQuiz.id}
+                                  quizTitle={masterQuiz.title}
+                                  result={result}
+                                  userId={user.uid}
+                                  studentName={profile?.name ?? user.displayName ?? null}
+                                  onAppealSubmitted={handleAppealSubmitted}
+                                />
+                              </>
+                            ) : null}
                           </AccordionContent>
                         </AccordionItem>
                       );

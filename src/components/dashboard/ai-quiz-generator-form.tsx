@@ -4,7 +4,9 @@
 import React, { useState } from "react";
 import { useFormState, useFormStatus } from "react-dom";
 import { useRouter } from "next/navigation";
-import { generateQuizAction, saveGeneratedQuizAction, type QuizGenerationState } from "@/lib/actions/quiz";
+import { generateQuizAction, type QuizGenerationState } from "@/lib/actions/quiz";
+import { createQuiz } from "@/services/quiz-service";
+import { getIdToken } from "@/lib/client-auth";
 import { useToast } from "@/hooks/use-toast";
 import { Label } from "@/components/ui/label";
 import { Input } from "@/components/ui/input";
@@ -50,15 +52,13 @@ export function AiQuizGeneratorForm() {
     if (!state.quiz) return;
     setIsSaving(true);
     try {
-        const result = await saveGeneratedQuizAction(state.quiz);
-        if (result.error) {
-            toast({ title: "Error saving quiz", description: result.message, variant: "destructive" });
-        } else {
-            toast({ title: "Quiz Saved!", description: "The AI-generated quiz has been saved." });
-            router.push('/dashboard/quizzes');
-        }
+        // saved from the browser: the Firestore rules check that this user is an admin
+        await createQuiz(state.quiz);
+        toast({ title: "Quiz Saved!", description: "The AI-generated quiz has been saved." });
+        router.push('/dashboard/quizzes');
     } catch (error) {
-        toast({ title: "Error", description: "An unexpected error occurred while saving.", variant: "destructive" });
+        console.error("Failed to save AI-generated quiz:", error);
+        toast({ title: "Error saving quiz", description: "Failed to save the quiz to the database.", variant: "destructive" });
     } finally {
         setIsSaving(false);
     }
@@ -73,7 +73,19 @@ export function AiQuizGeneratorForm() {
 
   return (
     <div className="space-y-6">
-      <form ref={formRef} action={formAction} className="space-y-4">
+      <form
+        ref={formRef}
+        action={async (fd: FormData) => {
+          // the server checks this token (admins only)
+          try {
+            fd.set("idToken", await getIdToken());
+          } catch {
+            /* no token → the server answers "Not signed in." */
+          }
+          formAction(fd);
+        }}
+        className="space-y-4"
+      >
         <div className="space-y-2">
           <Label htmlFor="topic">Quiz Topic / Title</Label>
           <Input id="topic" name="topic" placeholder="e.g., The French Revolution" required />

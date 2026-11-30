@@ -1,8 +1,14 @@
-// src/components/dashboard/student-list.tsx
 "use client";
 
 import React, { useEffect, useMemo, useState, Fragment } from "react";
-import { getStudents, type Student, deleteStudent } from "@/services/user-service";
+import {
+  getStudents,
+  type Student,
+  deleteStudent,
+  setStudentDisabled,
+  disableBatch,
+  enableBatch,
+} from "@/services/user-service";
 import {
   getClasses,
   createClass,
@@ -11,6 +17,7 @@ import {
   assignStudentToClass,
   type ClassItem,
 } from "@/services/class-service";
+import { getPendingAppealsCountByUser } from "@/services/quiz-service";
 import { AnimatePresence, motion } from "framer-motion";
 
 import { Card, CardContent } from "@/components/ui/card";
@@ -18,6 +25,7 @@ import { Table, TableBody, TableCell, TableHeader, TableRow } from "@/components
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Badge } from "@/components/ui/badge";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
 import {
@@ -33,7 +41,20 @@ import {
 import { Separator } from "@/components/ui/separator";
 import { useToast } from "@/hooks/use-toast";
 import { useRouter } from "next/navigation";
-import { Loader2, User, ChevronDown, Plus, Pencil, Trash2, Layers } from "lucide-react";
+import {
+  Loader2,
+  User,
+  ChevronDown,
+  Plus,
+  Pencil,
+  Trash2,
+  Layers,
+  MessageSquareWarning,
+  UserX,
+  UserCheck,
+  Lock,
+  LockOpen,
+} from "lucide-react";
 import { useAuth } from "@/context/auth-context";
 
 type StudentRow = Student & {
@@ -70,12 +91,6 @@ function Collapse({ show, children }: { show: boolean; children: React.ReactNode
   );
 }
 
-/**
- * Session persistence:
- * - Default (new session): all groups collapsed
- * - If admin expands a group: persist "expanded group keys" in sessionStorage
- * - When returning to dashboard in same session: restore expanded groups
- */
 const SESSION_KEY = "student-list:expanded-groups:v1";
 
 function readExpandedFromSession(): string[] {
@@ -117,12 +132,23 @@ export function StudentList() {
   const [pendingDelete, setPendingDelete] = useState<{ uid: string; name: string } | null>(null);
   const [deletingUid, setDeletingUid] = useState<string | null>(null);
 
+  // account access (disable / enable)
+  const [togglingUid, setTogglingUid] = useState<string | null>(null);
+  const [pendingBatch, setPendingBatch] = useState<{
+    title: string;
+    items: StudentRow[];
+    action: "disable" | "enable";
+  } | null>(null);
+  const [batchBusy, setBatchBusy] = useState(false);
+
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
   const [initialCollapseApplied, setInitialCollapseApplied] = useState(false);
 
+  const [pendingAppealsByStudent, setPendingAppealsByStudent] = useState<Record<string, number>>({});
+  const [appealsLoading, setAppealsLoading] = useState(true);
+
   const { toast } = useToast();
   const router = useRouter();
-  // keep your original pattern
   const { user } = useAuth?.() ?? { user: undefined };
 
   useEffect(() => {
@@ -142,6 +168,30 @@ export function StudentList() {
     };
     load();
   }, [toast]);
+
+  // Load pending-appeal counts once (single collection-group read),
+  // independent of local edits to the students list.
+  useEffect(() => {
+    let mounted = true;
+
+    const loadAppeals = async () => {
+      setAppealsLoading(true);
+      try {
+        const counts = await getPendingAppealsCountByUser();
+        if (mounted) setPendingAppealsByStudent(counts);
+      } catch (error) {
+        console.error("Failed to load pending appeals", error);
+      } finally {
+        if (mounted) setAppealsLoading(false);
+      }
+    };
+
+    loadAppeals();
+
+    return () => {
+      mounted = false;
+    };
+  }, []);
 
   const currentClassById = (id?: string | null) => classes.find((c) => c.id === id);
 
@@ -242,17 +292,13 @@ export function StudentList() {
 
   const groupKeys = groupedByClass.map((g) => g.key);
 
-  // ✅ Apply initial collapse from session (or default collapse-all for new session)
   useEffect(() => {
     if (initialCollapseApplied) return;
     if (!groupedByClass.length) return;
 
     const keys = groupKeys;
-
     const expanded = readExpandedFromSession().filter((k) => keys.includes(k));
 
-    // Default new session: everything collapsed
-    // Same session return: restore expanded groups
     const nextCollapsed =
       expanded.length > 0 ? new Set(keys.filter((k) => !expanded.includes(k))) : new Set(keys);
 
@@ -260,7 +306,6 @@ export function StudentList() {
     setInitialCollapseApplied(true);
   }, [groupedByClass, groupKeys, initialCollapseApplied]);
 
-  // ✅ Persist whenever collapsed state changes (after initial apply)
   useEffect(() => {
     if (!initialCollapseApplied) return;
     const keys = groupKeys;
@@ -271,6 +316,11 @@ export function StudentList() {
   }, [collapsed, groupKeys, initialCollapseApplied]);
 
   const totalCount = filteredSorted.length;
+  // Only count students that are actually listed (not admins / deleted users).
+  const totalPendingAppeals = students.reduce(
+    (sum, s) => sum + (pendingAppealsByStudent[s.uid] ?? 0),
+    0
+  );
 
   const handleRowClick = (uid: string) => {
     router.push(`/dashboard/students/${uid}`);
@@ -387,6 +437,68 @@ export function StudentList() {
     }
   };
 
+  /* ---------- account access ---------- */
+
+  const isAdminRow = (s: StudentRow) => s.role === "admin";
+
+  const markDisabled = (docIds: string[], disabled: boolean, reason: "manual" | "batch" | null) => {
+    const ids = new Set(docIds);
+    setStudents((prev) =>
+      prev.map((s) =>
+        ids.has(s.docId ?? s.uid) ? { ...s, disabled, disabledReason: disabled ? reason : null } : s,
+      ),
+    );
+  };
+
+  const toggleStudentAccess = async (student: StudentRow) => {
+    const next = !student.disabled;
+    const id = student.docId ?? student.uid;
+    setTogglingUid(student.uid);
+    try {
+      await setStudentDisabled(id, next, user?.uid);
+      markDisabled([id], next, next ? "manual" : null);
+      toast({
+        title: next ? "Account disabled" : "Account enabled",
+        description: next
+          ? `${student.name} can no longer log in.`
+          : `${student.name} can log in again.`,
+      });
+    } catch (e) {
+      console.error(e);
+      toast({ title: "Error", description: "Failed to update the account.", variant: "destructive" });
+    } finally {
+      setTogglingUid(null);
+    }
+  };
+
+  const openBatchAccess = (title: string, items: StudentRow[]) => {
+    const students = items.filter((s) => !isAdminRow(s));
+    const anyActive = students.some((s) => !s.disabled);
+    setPendingBatch({ title, items: students, action: anyActive ? "disable" : "enable" });
+  };
+
+  const confirmBatchAccess = async () => {
+    if (!pendingBatch) return;
+    setBatchBusy(true);
+    try {
+      if (pendingBatch.action === "disable") {
+        const ids = await disableBatch(pendingBatch.items, user?.uid);
+        markDisabled(ids, true, "batch");
+        toast({ title: "Batch disabled", description: `${ids.length} account(s) in ${pendingBatch.title} can no longer log in.` });
+      } else {
+        const ids = await enableBatch(pendingBatch.items, user?.uid);
+        markDisabled(ids, false, null);
+        toast({ title: "Batch enabled", description: `${ids.length} account(s) in ${pendingBatch.title} can log in again.` });
+      }
+      setPendingBatch(null);
+    } catch (e) {
+      console.error(e);
+      toast({ title: "Error", description: "Failed to update the batch.", variant: "destructive" });
+    } finally {
+      setBatchBusy(false);
+    }
+  };
+
   const toggleGroup = (key: string) => {
     setCollapsed((prev) => {
       const next = new Set(prev);
@@ -403,11 +515,9 @@ export function StudentList() {
   return (
     <Card>
       <CardContent className="p-0 overflow-x-hidden">
-        {/* Toolbar */}
         <div className="p-4 md:p-5">
           <div className="flex flex-col gap-3 md:gap-4">
             <div className="flex flex-col md:flex-row md:items-end gap-3 md:gap-4">
-              {/* Search */}
               <div className="grid w-full md:max-w-sm gap-1.5">
                 <Label htmlFor="student-search" className="text-xs md:text-sm">
                   Search
@@ -420,7 +530,6 @@ export function StudentList() {
                 />
               </div>
 
-              {/* Sort */}
               <div className="grid w-full md:w-64 gap-1.5">
                 <Label htmlFor="sort-key" className="text-xs md:text-sm">
                   Sort by
@@ -442,10 +551,8 @@ export function StudentList() {
                 </Select>
               </div>
 
-              {/* Spacer */}
               <div className="md:ml-auto" />
 
-              {/* Manage Classes */}
               <Button
                 onClick={() => setManageOpen(true)}
                 className="bg-[rgba(32,43,96,1)] text-white hover:bg-[rgba(28,38,86,1)] focus-visible:ring-[rgba(32,43,96,1)]"
@@ -455,11 +562,26 @@ export function StudentList() {
               </Button>
             </div>
 
-            <div className="flex items-center justify-between">
+            <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
               <p className="text-sm text-muted-foreground">
                 {loading ? "Loading…" : `${totalCount} result${totalCount === 1 ? "" : "s"}`}
               </p>
-              <div className="flex items-center gap-2">
+
+              <div className="flex items-center gap-2 flex-wrap">
+                {appealsLoading ? (
+                  <Badge variant="secondary" className="gap-1">
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    Checking appeals...
+                  </Badge>
+                ) : totalPendingAppeals > 0 ? (
+                  <Badge className="gap-1 bg-rose-600 hover:bg-rose-600">
+                    <MessageSquareWarning className="h-3.5 w-3.5" />
+                    {totalPendingAppeals} pending appeal{totalPendingAppeals === 1 ? "" : "s"}
+                  </Badge>
+                ) : (
+                  <Badge variant="outline">No pending appeals</Badge>
+                )}
+
                 {groupedByClass.length > 1 && (
                   <>
                     <Button variant="ghost" size="sm" onClick={collapseAll} disabled={allCollapsed}>
@@ -488,15 +610,24 @@ export function StudentList() {
             <TableBody>
               {groupedByClass.map((group) => {
                 const isCollapsed = collapsed.has(group.key);
+                const groupPendingAppeals = group.items.reduce(
+                  (sum, student) => sum + (pendingAppealsByStudent[student.uid] ?? 0),
+                  0
+                );
+                const groupStudents = group.items.filter((s) => !isAdminRow(s));
+                const groupDisabled = groupStudents.filter((s) => s.disabled).length;
+                const groupAllDisabled = groupStudents.length > 0 && groupDisabled === groupStudents.length;
+                const canBatch = group.key !== "__unassigned__" && groupStudents.length > 0;
+
                 return (
                   <Fragment key={`grp-${group.key}`}>
                     <TableRow className="bg-transparent hover:bg-transparent">
                       <TableCell colSpan={5} className="p-0">
-                        <div className="px-3 py-2">
+                        <div className="px-3 py-2 flex items-stretch gap-2">
                           <button
                             type="button"
                             onClick={() => toggleGroup(group.key)}
-                            className="relative w-full flex items-center justify-between rounded-md border bg-card/50 hover:bg-card transition-colors px-4 py-3 text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-[rgba(32,43,96,1)]"
+                            className="relative flex-1 min-w-0 flex items-center justify-between rounded-md border bg-card/50 hover:bg-card transition-colors px-4 py-3 text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-[rgba(32,43,96,1)]"
                             aria-expanded={!isCollapsed}
                             aria-controls={`group-${group.key}`}
                           >
@@ -513,6 +644,25 @@ export function StudentList() {
                                 <span className="inline-flex items-center rounded-full border px-2 py-0.5 text-[11px] sm:text-xs text-muted-foreground bg-background">
                                   {group.items.length} student{group.items.length === 1 ? "" : "s"}
                                 </span>
+
+                                {groupPendingAppeals > 0 && (
+                                  <Badge className="gap-1 bg-rose-600 hover:bg-rose-600">
+                                    <MessageSquareWarning className="h-3.5 w-3.5" />
+                                    {groupPendingAppeals} pending
+                                  </Badge>
+                                )}
+
+                                {groupAllDisabled ? (
+                                  <Badge variant="destructive" className="gap-1">
+                                    <Lock className="h-3.5 w-3.5" />
+                                    Batch disabled
+                                  </Badge>
+                                ) : groupDisabled > 0 ? (
+                                  <Badge variant="outline" className="gap-1 border-red-500/50 text-red-600">
+                                    <UserX className="h-3.5 w-3.5" />
+                                    {groupDisabled} disabled
+                                  </Badge>
+                                ) : null}
                               </div>
                             </div>
 
@@ -522,6 +672,29 @@ export function StudentList() {
                               }`}
                             />
                           </button>
+
+                          {canBatch && (
+                            <Button
+                              type="button"
+                              variant={groupAllDisabled ? "outline" : "destructive"}
+                              className="h-auto shrink-0 px-3"
+                              disabled={batchBusy}
+                              onClick={() => openBatchAccess(group.title, group.items)}
+                              title={groupAllDisabled ? "Let this batch log in again" : "Stop every student in this batch from logging in"}
+                            >
+                              {groupAllDisabled ? (
+                                <>
+                                  <LockOpen className="h-4 w-4 sm:mr-1.5" />
+                                  <span className="hidden sm:inline">Enable batch</span>
+                                </>
+                              ) : (
+                                <>
+                                  <Lock className="h-4 w-4 sm:mr-1.5" />
+                                  <span className="hidden sm:inline">Disable batch</span>
+                                </>
+                              )}
+                            </Button>
+                          )}
                         </div>
                       </TableCell>
                     </TableRow>
@@ -531,7 +704,7 @@ export function StudentList() {
                         <Collapse show={!isCollapsed}>
                           <div className="px-3 pt-2 pb-3" id={`group-${group.key}`}>
                             <div className="rounded-lg border border-[rgba(32,43,96,0.15)] bg-white/60 dark:bg-white/5 shadow-sm overflow-hidden">
-                              <div className="hidden md:grid grid-cols-[1.5fr_2fr_16rem_4rem] gap-3 px-4 py-2.5 bg-[rgba(32,43,96,0.04)] border-b border-[rgba(32,43,96,0.12)] text-[rgba(32,43,96,0.85)] text-xs font-semibold uppercase tracking-wide">
+                              <div className="hidden md:grid grid-cols-[1.5fr_2fr_16rem_5.5rem] gap-3 px-4 py-2.5 bg-[rgba(32,43,96,0.04)] border-b border-[rgba(32,43,96,0.12)] text-[rgba(32,43,96,0.85)] text-xs font-semibold uppercase tracking-wide">
                                 <div>Name</div>
                                 <div>Email</div>
                                 <div>Class</div>
@@ -544,19 +717,55 @@ export function StudentList() {
                                   const value = student.classId ?? "__unassigned__";
                                   const saving = savingUid === student.uid;
                                   const isDeleting = deletingUid === student.uid;
+                                  const pendingAppeals = pendingAppealsByStudent[student.uid] ?? 0;
+                                  const isToggling = togglingUid === student.uid;
 
                                   return (
                                     <div
                                       key={student.uid}
-                                      className="grid grid-cols-1 md:grid-cols-[1.5fr_2fr_16rem_4rem] gap-3 px-4 py-3 hover:bg-[rgba(32,43,96,0.03)] transition-colors"
+                                      className={`grid grid-cols-1 md:grid-cols-[1.5fr_2fr_16rem_5.5rem] gap-3 px-4 py-3 transition-colors ${
+                                        student.disabled
+                                          ? "bg-red-500/[0.04] hover:bg-red-500/[0.07]"
+                                          : "hover:bg-[rgba(32,43,96,0.03)]"
+                                      }`}
                                     >
-                                      <div onClick={() => handleRowClick(student.uid)} className="flex items-center gap-3 cursor-pointer">
-                                        <User className="h-5 w-5 text-muted-foreground" />
-                                        <span className="leading-none">{student.name}</span>
+                                      <div
+                                        onClick={() => handleRowClick(student.uid)}
+                                        className="flex items-center gap-3 cursor-pointer"
+                                      >
+                                        {student.disabled ? (
+                                          <UserX className="h-5 w-5 text-red-500" />
+                                        ) : (
+                                          <User className="h-5 w-5 text-muted-foreground" />
+                                        )}
+                                        <div className="flex flex-wrap items-center gap-2">
+                                          <span className={`leading-none ${student.disabled ? "text-muted-foreground line-through" : ""}`}>
+                                            {student.name}
+                                          </span>
+                                          {student.disabled && (
+                                            <Badge variant="destructive" className="text-[10px]">
+                                              Disabled{student.disabledReason === "batch" ? " · batch" : ""}
+                                            </Badge>
+                                          )}
+                                          {isAdminRow(student) && (
+                                            <Badge variant="secondary" className="text-[10px]">Admin</Badge>
+                                          )}
+                                          {pendingAppeals > 0 && (
+                                            <Badge className="bg-rose-600 hover:bg-rose-600 gap-1">
+                                              <MessageSquareWarning className="h-3.5 w-3.5" />
+                                              {pendingAppeals} appeal{pendingAppeals === 1 ? "" : "s"}
+                                            </Badge>
+                                          )}
+                                        </div>
                                       </div>
 
-                                      <div onClick={() => handleRowClick(student.uid)} className="hidden md:flex items-center cursor-pointer">
-                                        <span className="block truncate max-w-[420px] text-muted-foreground">{student.email}</span>
+                                      <div
+                                        onClick={() => handleRowClick(student.uid)}
+                                        className="hidden md:flex items-center cursor-pointer"
+                                      >
+                                        <span className="block truncate max-w-[420px] text-muted-foreground">
+                                          {student.email}
+                                        </span>
                                       </div>
 
                                       <div className="flex items-center">
@@ -583,7 +792,29 @@ export function StudentList() {
                                         </div>
                                       </div>
 
-                                      <div className="flex items-center justify-end">
+                                      <div className="flex items-center justify-end gap-0.5">
+                                        {!isAdminRow(student) && (
+                                          <Button
+                                            variant="ghost"
+                                            size="icon"
+                                            aria-label={student.disabled ? "Enable account" : "Disable account"}
+                                            title={student.disabled ? "Enable account (can log in again)" : "Disable account (cannot log in)"}
+                                            className={student.disabled ? "text-emerald-600 hover:text-emerald-700" : "text-red-600 hover:text-red-700"}
+                                            onClick={(e) => {
+                                              e.stopPropagation();
+                                              toggleStudentAccess(student);
+                                            }}
+                                            disabled={isToggling || batchBusy}
+                                          >
+                                            {isToggling ? (
+                                              <Loader2 className="h-4 w-4 animate-spin" />
+                                            ) : student.disabled ? (
+                                              <UserCheck className="h-4 w-4" />
+                                            ) : (
+                                              <UserX className="h-4 w-4" />
+                                            )}
+                                          </Button>
+                                        )}
                                         <Button
                                           variant="ghost"
                                           size="icon"
@@ -624,7 +855,6 @@ export function StudentList() {
         )}
       </CardContent>
 
-      {/* Manage Classes Dialog */}
       <Dialog open={manageOpen} onOpenChange={setManageOpen}>
         <DialogContent>
           <DialogHeader>
@@ -697,7 +927,65 @@ export function StudentList() {
         </DialogContent>
       </Dialog>
 
-      {/* Delete Student Confirm */}
+      <AlertDialog open={!!pendingBatch} onOpenChange={(open) => !open && !batchBusy && setPendingBatch(null)}>
+        <AlertDialogContent>
+          {pendingBatch &&
+            (() => {
+              const disabling = pendingBatch.action === "disable";
+              const willChange = disabling
+                ? pendingBatch.items.filter((s) => !s.disabled).length
+                : pendingBatch.items.filter((s) => s.disabled && s.disabledReason !== "manual").length;
+              const manual = pendingBatch.items.filter((s) => s.disabled && s.disabledReason === "manual").length;
+              return (
+                <>
+                  <AlertDialogHeader>
+                    <AlertDialogTitle>
+                      {disabling ? "Disable" : "Enable"} batch “{pendingBatch.title}”?
+                    </AlertDialogTitle>
+                    <AlertDialogDescription asChild>
+                      <div className="space-y-2">
+                        {disabling ? (
+                          <p>
+                            <strong>{willChange}</strong> student account(s) will be disabled. They will be signed out
+                            right away and cannot log in until you enable the batch again. Their grades and results are
+                            kept.
+                          </p>
+                        ) : willChange > 0 ? (
+                          <p>
+                            <strong>{willChange}</strong> student account(s) will be able to log in again.
+                          </p>
+                        ) : (
+                          <p>No accounts in this batch were disabled with the batch button.</p>
+                        )}
+                        {!disabling && manual > 0 && (
+                          <p>
+                            {manual} student(s) were disabled one by one and stay disabled — enable them from their
+                            own row.
+                          </p>
+                        )}
+                      </div>
+                    </AlertDialogDescription>
+                  </AlertDialogHeader>
+                  <AlertDialogFooter>
+                    <AlertDialogCancel disabled={batchBusy}>Cancel</AlertDialogCancel>
+                    <AlertDialogAction
+                      onClick={(e) => {
+                        e.preventDefault();
+                        confirmBatchAccess();
+                      }}
+                      disabled={batchBusy || willChange === 0}
+                      className={disabling ? "bg-destructive text-destructive-foreground hover:bg-destructive/90" : ""}
+                    >
+                      {batchBusy ? <Loader2 className="h-4 w-4 animate-spin mr-2" /> : null}
+                      {disabling ? "Disable batch" : "Enable batch"}
+                    </AlertDialogAction>
+                  </AlertDialogFooter>
+                </>
+              );
+            })()}
+        </AlertDialogContent>
+      </AlertDialog>
+
       <AlertDialog open={!!pendingDelete} onOpenChange={(open) => !open && setPendingDelete(null)}>
         <AlertDialogContent>
           <AlertDialogHeader>

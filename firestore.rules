@@ -1,9 +1,102 @@
 rules_version = '2';
+
+// =====================================================================
+// Al-Salam system — Firestore security rules
+//
+// - Nothing is public: every read/write needs a signed-in user.
+// - A user whose profile has `disabled: true` (single student or a whole
+//   batch disabled by an admin) can only read their own profile — so the
+//   app can tell them the account is disabled — and nothing else.
+// - Admin = users/{uid}.role == "admin". Students can never give
+//   themselves that role, disable/enable themselves or change their batch.
+// - Anything not listed below is denied.
+// =====================================================================
 service cloud.firestore {
   match /databases/{database}/documents {
-    // Allow read and write access to all documents
-    match /{document=**} {
-      allow read, write: if true;
+
+    function signedIn() {
+      return request.auth != null;
+    }
+    function profilePath() {
+      return /databases/$(database)/documents/users/$(request.auth.uid);
+    }
+    function profile() {
+      return get(profilePath()).data;
+    }
+    function isActive() {
+      return signedIn() && exists(profilePath()) && profile().get('disabled', false) != true;
+    }
+    function isAdmin() {
+      return isActive() && profile().get('role', '') == 'admin';
+    }
+    function isSelf(uid) {
+      return signedIn() && request.auth.uid == uid;
+    }
+    // Profile fields only an admin may set or change.
+    function adminOnlyFields() {
+      return ['role', 'disabled', 'disabledAt', 'disabledBy', 'disabledReason', 'classId', 'className', 'uid', 'email'];
+    }
+
+    // ---------------- users ----------------
+    match /users/{uid} {
+      allow get: if isSelf(uid) || isAdmin();
+      allow list: if isAdmin();
+
+      // Sign-up: a new user creates their own profile, always as a student.
+      allow create: if isAdmin()
+        || (isSelf(uid)
+            && request.resource.data.get('role', '') == 'student'
+            && !request.resource.data.keys().hasAny(['disabled', 'disabledAt', 'disabledBy', 'disabledReason', 'classId', 'className']));
+
+      // Students may edit their own profile (e.g. course choice) but not admin-only fields.
+      allow update: if isAdmin()
+        || (isSelf(uid) && isActive()
+            && !request.resource.data.diff(resource.data).affectedKeys().hasAny(adminOnlyFields()));
+
+      allow delete: if isAdmin();
+
+      // Student-owned data: quiz results, practice attempts, lab progress …
+      // ({coll}/{rest=**} needs at least one sub-collection segment, so it
+      //  never matches the profile document itself.)
+      match /{coll}/{rest=**} {
+        allow read, write: if (isSelf(uid) && isActive()) || isAdmin();
+      }
+    }
+
+    // Admin dashboards read every student's results with collection-group queries.
+    match /{path=**}/quizzes/{quizId} {
+      allow read: if isAdmin();
+    }
+    match /{path=**}/labs/{labId} {
+      allow read: if isAdmin();
+    }
+
+    // ---------------- quizzes ----------------
+    match /quizzes/{quizId} {
+      allow read: if isActive();
+      allow write: if isAdmin();
+
+      // a student's in-progress attempt
+      match /sessions/{uid} {
+        allow read, write: if (isSelf(uid) && isActive()) || isAdmin();
+      }
+    }
+
+    // ---------------- shared files metadata ----------------
+    match /files/{fileId} {
+      allow read: if isActive();
+      allow write: if isAdmin();
+    }
+
+    // ---------------- admin-only collections ----------------
+    match /classes/{classId} {
+      allow read, write: if isAdmin();
+    }
+    match /evaluations/{evalId} {
+      allow read, write: if isAdmin();
+    }
+    match /final_evaluations/{evalId} {
+      allow read, write: if isAdmin();
     }
   }
 }

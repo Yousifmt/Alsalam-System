@@ -4,10 +4,12 @@ import { Label } from "@/components/ui/label";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import Link from "next/link";
-import { useState, FormEvent } from "react";
+import { useEffect, useState, FormEvent } from "react";
 import { useRouter } from "next/navigation";
-import { getAuth, signInWithEmailAndPassword } from "firebase/auth";
-import { app } from "@/lib/firebase";
+import { getAuth, signInWithEmailAndPassword, signOut } from "firebase/auth";
+import { doc, getDoc } from "firebase/firestore";
+import { app, db } from "@/lib/firebase";
+import { AUTH_NOTICE_KEY, DISABLED_MESSAGE } from "@/context/auth-context";
 import { Eye, EyeOff, Loader2 } from "lucide-react";
 
 const auth = getAuth(app);
@@ -24,6 +26,24 @@ export function LoginForm() {
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
+
+  // Shown after a disabled account was signed out somewhere in the app.
+  useEffect(() => {
+    const showNotice = () => {
+      try {
+        const notice = sessionStorage.getItem(AUTH_NOTICE_KEY);
+        if (notice) {
+          setError(notice);
+          sessionStorage.removeItem(AUTH_NOTICE_KEY);
+        }
+      } catch {
+        /* ignore */
+      }
+    };
+    showNotice();
+    window.addEventListener(AUTH_NOTICE_KEY, showNotice);
+    return () => window.removeEventListener(AUTH_NOTICE_KEY, showNotice);
+  }, []);
 
   const handleLogin = async (e: FormEvent) => {
     e.preventDefault();
@@ -47,7 +67,14 @@ export function LoginForm() {
     }
 
     try {
-      await signInWithEmailAndPassword(auth, emailClean, passwordClean);
+      const cred = await signInWithEmailAndPassword(auth, emailClean, passwordClean);
+      // Disabled accounts (single student or whole batch) are turned away here.
+      const snap = await getDoc(doc(db, "users", cred.user.uid));
+      if (snap.exists() && snap.data()?.disabled === true) {
+        await signOut(auth);
+        setError(DISABLED_MESSAGE);
+        return;
+      }
       router.push("/dashboard");
     } catch (err: any) {
       const code = err?.code ?? "auth/unknown";
@@ -58,7 +85,7 @@ export function LoginForm() {
         "auth/user-not-found": "No account found with this email.",
         "auth/wrong-password": "Wrong password.",
       };
-      setError(map[code] ?? `Sign-in failed: ${code}`);
+      setError(map[code] ?? "Sign-in failed. Please try again.");
       console.error(err);
     } finally {
       setLoading(false);

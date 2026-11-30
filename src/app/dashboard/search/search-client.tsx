@@ -1,12 +1,13 @@
 "use client";
 
+import { PageHeader } from "@/components/dashboard/page-header";
 import { useSearchParams } from 'next/navigation';
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
-import { Loader2, FileText, ClipboardList, ArrowRight, SearchX } from 'lucide-react';
+import { Loader2, FileText, ClipboardList, ArrowRight, Search, SearchX } from 'lucide-react';
 import { getQuizzesForSearch } from '@/services/quiz-service';
 import { getFiles } from '@/services/file-service';
 import type { Quiz, ManagedFile } from '@/lib/types';
@@ -62,12 +63,16 @@ export default function SearchClient() {
 
   return (
     <div className="space-y-8">
-      <div>
-        <h1 className="text-3xl font-bold font-headline">Search Results</h1>
-        <p className="text-muted-foreground">
-          Showing results for: <span className="font-semibold text-primary">&quot;{query}&quot;</span>
-        </p>
-      </div>
+      <PageHeader
+        icon={Search}
+        eyebrow="Search"
+        title="Search Results"
+        description={
+          <>
+            Showing results for: <span className="font-semibold text-foreground">&quot;{query}&quot;</span>
+          </>
+        }
+      />
 
       {loading ? (
         <div className="flex justify-center items-center p-8">

@@ -35,6 +35,7 @@ import { useLoading } from "@/context/loading-context";
 import { cn } from "@/lib/utils";
 import { format } from "date-fns";
 import { saveFinalEvaluation } from "@/services/final-evaluation-service";
+import { authFetch } from "@/lib/client-auth";
 
 /* ---------------- Public props ---------------- */
 export type FinalEvaluationFormProps = {
@@ -381,7 +382,7 @@ export function FinalEvaluationForm({
         }))
       );
 
-      const res = await fetch("/api/ai/generate-evaluation-notes", {
+      const res = await authFetch("/api/ai/generate-evaluation-notes", {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ criteria: criteriaForAI }),

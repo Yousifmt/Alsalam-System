@@ -1,4 +1,3 @@
-// FILE: app/(dashboard)/dashboard/page.tsx
 "use client";
 
 import Link from "next/link";
@@ -6,8 +5,8 @@ import { useEffect, useState } from "react";
 import { useAuth } from "@/context/auth-context";
 
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { Loader2, Users, Award, BarChart2, Sparkles, PlusCircle, FileText } from "lucide-react";
+import { ArrowRight, Award, BarChart2, CalendarDays, FileText, Loader2, PlusCircle, Sparkles, TrendingUp, Users, Zap } from "lucide-react";
+import { IconTile, SectionTitle } from "@/components/dashboard/page-header";
 
 import { StudentStats } from "@/components/dashboard/student-stats";
 import { StudentList } from "@/components/dashboard/student-list";
@@ -138,126 +137,134 @@ export default function DashboardPage() {
 
   if (authLoading || loadingBlock) {
     return (
-      <div className="flex justify-center items-center h-64">
-        <Loader2 className="h-8 w-8 animate-spin" />
+      <div className="flex h-64 items-center justify-center">
+        <Loader2 className="h-8 w-8 animate-spin text-accent" />
       </div>
     );
   }
 
+  const latestPct = latestAttempt ? Math.round((latestAttempt.score / latestAttempt.total) * 100) : null;
+  const today = new Date().toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long" });
+
   return (
-    <div className="space-y-8">
-      <div>
-        <h1 className="text-3xl font-bold font-headline">{welcomeMessage}</h1>
-        <p className="text-muted-foreground">Here&apos;s a quick overview of your learning hub.</p>
-      </div>
+    <div className="space-y-10">
+      {/* ---------- Welcome hero ---------- */}
+      <section className="relative overflow-hidden rounded-3xl bg-gradient-to-br from-[hsl(230_55%_16%)] via-[hsl(230_50%_25%)] to-[hsl(232_45%_34%)] p-6 text-white shadow-xl shadow-[hsl(230_50%_25%/0.25)] md:p-8">
+        <div aria-hidden className="pointer-events-none absolute inset-0">
+          <div className="absolute -right-24 -top-24 h-72 w-72 rounded-full bg-accent/25 blur-3xl" />
+          <div className="absolute -bottom-32 left-1/3 h-72 w-72 rounded-full bg-[hsl(220_80%_60%/0.18)] blur-3xl" />
+          <div className="absolute inset-0 opacity-[0.07] [background-image:radial-gradient(white_1px,transparent_1px)] [background-size:18px_18px]" />
+        </div>
 
-      {/* ---------- Student view: compact KPI boxes on the LEFT ---------- */}
-      {/* ---------- Student view: compact KPI boxes, same size, left-aligned ---------- */}
-{role === "student" && user && (
-  <>
-    <div className="flex flex-wrap gap-6 items-stretch">
-      {/* Latest Attempt */}
-      <div className="w-full sm:w-[22rem]">
-        <Card className="h-full flex flex-col">
-          <CardHeader>
-            <CardTitle className="flex items-center gap-2">
-              <Award className="text-accent" /> Your Latest Attempt
-            </CardTitle>
-            <CardDescription>Most recent official quiz submission.</CardDescription>
-          </CardHeader>
-          <CardContent className="text-center">
-            {latestAttempt ? (
-              <>
-                <p className="text-5xl font-bold text-primary">
-                  {Math.round((latestAttempt.score / latestAttempt.total) * 100)}%
-                </p>
-                <p className="text-lg font-semibold mt-2">{latestAttempt.quizTitle}</p>
-                <p className="text-sm text-muted-foreground">
-                  {new Date(latestAttempt.date).toLocaleString()}
-                </p>
-              </>
-            ) : (
-              <div className="text-muted-foreground py-8">
-                No official quiz attempts recorded yet.
+        <div className="relative flex flex-col gap-8 lg:flex-row lg:items-center lg:justify-between">
+          <div className="max-w-xl">
+            <p className="flex items-center gap-2 text-xs font-semibold uppercase tracking-[0.2em] text-accent">
+              <CalendarDays className="h-3.5 w-3.5" /> {today}
+            </p>
+            <h1 className="mt-2 font-headline text-3xl font-bold tracking-tight md:text-4xl">{welcomeMessage}</h1>
+            <p className="mt-2 text-white/70">
+              {role === "admin"
+                ? "Manage your students, quizzes and course material from one place."
+                : "Here's a quick overview of your learning hub. Keep going: every quiz gets you closer."}
+            </p>
+            {role === "student" && (
+              <div className="mt-5 flex flex-wrap gap-2">
+                <Button asChild className="rounded-full bg-accent text-accent-foreground shadow-lg shadow-accent/30 hover:bg-accent/90">
+                  <Link href="/dashboard/quizzes">
+                    Go to quizzes <ArrowRight className="ml-1.5 h-4 w-4" />
+                  </Link>
+                </Button>
+                <Button asChild variant="outline" className="rounded-full border-white/25 bg-white/5 text-white hover:bg-white/15 hover:text-white">
+                  <Link href="/dashboard/activities">Activities</Link>
+                </Button>
               </div>
             )}
-          </CardContent>
-        </Card>
-      </div>
+          </div>
 
-      {/* Average Score */}
-      <div className="w-full sm:w-[22rem]">
-        <Card className="h-full flex flex-col">
-          <CardHeader>
-            <CardTitle className="flex items-center gap-2">
-              <BarChart2 className="text-accent" /> Average Score
-            </CardTitle>
-            <CardDescription>Across your official attempts.</CardDescription>
-          </CardHeader>
-          <CardContent className="text-center">
-            {avgScore !== null ? (
-              <>
-                <p className="text-5xl font-bold text-primary">{Math.round(avgScore)}%</p>
-                <p className="text-sm text-muted-foreground mt-2">
-                  Based on {attemptsCount} attempt{attemptsCount === 1 ? "" : "s"}
-                </p>
-              </>
-            ) : (
-              <div className="text-muted-foreground py-8">
-                No attempts yet to compute an average.
+          {role === "student" && user && (
+            <div className="grid w-full gap-3 sm:grid-cols-2 lg:w-auto lg:min-w-[30rem]">
+              <div className="rounded-2xl border border-white/15 bg-white/[0.07] p-5 backdrop-blur-md">
+                <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-white/60">
+                  <Award className="h-4 w-4 text-accent" /> Latest attempt
+                </div>
+                {latestAttempt ? (
+                  <>
+                    <div className="mt-2 text-4xl font-bold tabular-nums">{latestPct}%</div>
+                    <div className="mt-1 truncate text-sm font-medium text-white/85">{latestAttempt.quizTitle}</div>
+                    <div className="text-xs text-white/50">{new Date(latestAttempt.date).toLocaleString()}</div>
+                  </>
+                ) : (
+                  <div className="mt-3 text-sm text-white/60">No official quiz attempts recorded yet.</div>
+                )}
               </div>
-            )}
-          </CardContent>
-        </Card>
-      </div>
-    </div>
 
-    <div className="mt-6">
-      <h2 className="text-2xl font-bold font-headline mb-4">Your Progress</h2>
-      <StudentStats userId={user.uid} />
-    </div>
-  </>
-)}
+              <div className="rounded-2xl border border-white/15 bg-white/[0.07] p-5 backdrop-blur-md">
+                <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-white/60">
+                  <BarChart2 className="h-4 w-4 text-accent" /> Average score
+                </div>
+                {avgScore !== null ? (
+                  <>
+                    <div className="mt-2 text-4xl font-bold tabular-nums">{Math.round(avgScore)}%</div>
+                    <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-white/15">
+                      <div
+                        className="h-full rounded-full bg-gradient-to-r from-accent to-amber-300"
+                        style={{ width: `${Math.min(100, Math.round(avgScore))}%` }}
+                      />
+                    </div>
+                    <div className="mt-1.5 text-xs text-white/50">
+                      Based on {attemptsCount} attempt{attemptsCount === 1 ? "" : "s"}
+                    </div>
+                  </>
+                ) : (
+                  <div className="mt-3 text-sm text-white/60">No attempts yet to compute an average.</div>
+                )}
+              </div>
+            </div>
+          )}
+        </div>
+      </section>
 
+      {/* ---------- Student view ---------- */}
+      {role === "student" && user && (
+        <section>
+          <SectionTitle icon={TrendingUp} title="Your Progress" />
+          <StudentStats userId={user.uid} />
+        </section>
+      )}
 
-      {/* ---------- Admin view (unchanged) ---------- */}
+      {/* ---------- Admin view ---------- */}
       {role === "admin" && (
         <>
-          <div>
-            <h2 className="text-2xl font-bold font-headline mb-4 flex items-center gap-2">
-              <Users /> Student Overview
-            </h2>
-            <StudentList />
-          </div>
-
-          <div>
-            <h2 className="text-2xl font-bold font-headline mb-4">Quick Actions</h2>
-            <div className="grid gap-6 md:grid-cols-2 lg:grid-cols-3">
+          <section>
+            <SectionTitle icon={Zap} title="Quick Actions" />
+            <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
               {adminActions.map((action) => (
-                <Card key={action.title} className="flex flex-col">
-                  <CardHeader className="flex-1">
-                    <div className="flex items-start gap-4">
-                      <action.icon className="h-8 w-8 text-accent" />
-                      <div className="flex-1">
-                        <CardTitle>{action.title}</CardTitle>
-                        <CardDescription className="mt-2">
-                          {action.description}
-                        </CardDescription>
-                      </div>
-                    </div>
-                  </CardHeader>
-                  <CardContent>
-                    <Button
-                      asChild
-                      className="w-full bg-accent text-accent-foreground hover:bg-accent/90"
-                    >
-                      <Link href={action.href}>{action.cta}</Link>
-                    </Button>
-                  </CardContent>
-                </Card>
+                <Link
+                  key={action.title}
+                  href={action.href}
+                  className="group relative flex items-start gap-4 overflow-hidden rounded-2xl border bg-card p-5 shadow-sm transition-all duration-200 hover:-translate-y-0.5 hover:border-accent/40 hover:shadow-xl hover:shadow-[hsl(230_50%_25%/0.08)]"
+                >
+                  <span
+                    aria-hidden
+                    className="absolute inset-x-0 top-0 h-0.5 bg-gradient-to-r from-accent/0 via-accent to-accent/0 opacity-0 transition-opacity group-hover:opacity-100"
+                  />
+                  <IconTile icon={action.icon} className="h-11 w-11" />
+                  <span className="min-w-0 flex-1">
+                    <span className="block font-semibold">{action.title}</span>
+                    <span className="mt-1 block text-sm text-muted-foreground">{action.description}</span>
+                    <span className="mt-3 inline-flex items-center gap-1 text-sm font-semibold text-accent">
+                      {action.cta} <ArrowRight className="h-4 w-4 transition-transform group-hover:translate-x-1" />
+                    </span>
+                  </span>
+                </Link>
               ))}
             </div>
-          </div>
+          </section>
+
+          <section>
+            <SectionTitle icon={Users} title="Student Overview" />
+            <StudentList />
+          </section>
         </>
       )}
     </div>

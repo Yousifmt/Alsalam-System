@@ -15,7 +15,7 @@ import {
   Loader2, FilePen, Eye, ArrowLeft, Trash2, ShieldCheck, FileText, Copy, Pencil,
 } from 'lucide-react';
 
-import { getEvaluationsForStudent, saveEvaluation } from '@/services/evaluation-service';
+import { deleteEvaluation, getEvaluationsForStudent, saveEvaluation } from '@/services/evaluation-service';
 import { getFinalEvaluationsForStudent, deleteFinalEvaluation, saveFinalEvaluation } from '@/services/final-evaluation-service';
 
 import type { Evaluation, FinalEvaluation } from '@/lib/types';
@@ -28,7 +28,6 @@ import {
   AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger,
 } from '@/components/ui/alert-dialog';
 import { Badge } from '@/components/ui/badge';
-import { deleteEvaluationAction } from '@/lib/actions/evaluation';
 
 /* ---------------- types/helpers ---------------- */
 type CombinedEvaluation = (Evaluation | FinalEvaluation) & { type: 'daily' | 'final' };
@@ -138,7 +137,7 @@ export default function StudentEvaluationsPage() {
     setDeletingId(evaluation.id);
     try {
       if (evaluation.type === 'daily') {
-        await deleteEvaluationAction(evaluation.id);
+        await deleteEvaluation(evaluation.id);
       } else {
         await deleteFinalEvaluation(evaluation.id);
       }

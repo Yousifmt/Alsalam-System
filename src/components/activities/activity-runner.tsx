@@ -1,0 +1,587 @@
+"use client";
+
+/* =========================================================
+ * The student's activity page: full screen (no sidebar),
+ * A4 sheets with zoom. One attempt: Submit is enabled once
+ * every question is answered. On submit the sheets zoom out
+ * to show the whole paper, then the marks appear one by one,
+ * top to bottom, and the view zooms back in.
+ * ========================================================= */
+
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { motion } from "framer-motion";
+import { ArrowLeft, Check, Download, Eye, Loader2, PenLine, Send, Shrink, ZoomIn, ZoomOut } from "lucide-react";
+
+import { Button } from "@/components/ui/button";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
+import { ActivityPaper, SHEET_H, SHEET_W, sheetsOf, stackSize, type Carry, type Dnd } from "@/components/activities/activity-paper";
+import { useAuth } from "@/context/auth-context";
+import { useToast } from "@/hooks/use-toast";
+import { isCurrentActivity, lessonLabel } from "@/lib/activities";
+import { answeredCount, gradeActivity, modelAnswers, questionCount, type Grade } from "@/lib/activities/grading";
+import { downloadBlob } from "@/lib/labs/lab-report";
+import type { ActivityDefinition, ActivityProgress, Answers } from "@/lib/activities/types";
+import {
+  deleteActivityDraft,
+  getActivityDraft,
+  getActivityProgress,
+  saveActivityDraft,
+  saveActivityProgress,
+  type ActivityDraft,
+} from "@/services/activity-service";
+
+const MIN_Z = 0.3;
+const MAX_Z = 1.75;
+const STEP_MS = 230; // marking: time between two questions
+const MARGIN = 40; // space around the sheets inside the viewer
+
+type Layout = "row" | "column";
+const clampZ = (z: number) => Math.min(MAX_Z, Math.max(MIN_Z, Math.round(z * 100) / 100));
+const draftKey = (uid: string, def: ActivityDefinition) => `activity-draft:${uid}:${def.id}:v${def.version}`;
+
+/** this device's copy of the unsent answers */
+type LocalDraft = { answers: Answers; updatedAt: number; scroll: number };
+function readLocalDraft(uid: string, def: ActivityDefinition): LocalDraft | null {
+  try {
+    const raw = localStorage.getItem(draftKey(uid, def));
+    if (!raw) return null;
+    const o = JSON.parse(raw);
+    if (o && typeof o === "object" && "answers" in o && "updatedAt" in o) return o as LocalDraft;
+    return { answers: o as Answers, updatedAt: 0, scroll: 0 }; // older format: just the answers
+  } catch {
+    return null;
+  }
+}
+
+export function ActivityRunner({ def }: { def: ActivityDefinition }) {
+  const { user, role, profile, loading: authLoading } = useAuth();
+  const router = useRouter();
+  const { toast } = useToast();
+  const isAdmin = role === "admin";
+  const uid = user?.uid ?? "guest";
+  const studentName = profile?.name ?? user?.displayName ?? user?.email ?? "";
+
+  const [loading, setLoading] = useState(true);
+  const [answers, setAnswers] = useState<Answers>({});
+  const [grade, setGrade] = useState<Grade | null>(null);
+  const [progress, setProgress] = useState<ActivityProgress | null>(null);
+  const [saving, setSaving] = useState(false);
+  /** work-in-progress saving: "saved" = in the account, "local" = only on this device */
+  const [saveState, setSaveState] = useState<"idle" | "saving" | "saved" | "local">("idle");
+  const answersRef = useRef<Answers>({});
+  const scrollFrac = useRef(0);
+  const restoreScroll = useRef<number | null>(null);
+  const savedCloud = useRef("");
+  const savedScroll = useRef(0);
+  const [confirm, setConfirm] = useState(false);
+  const [armed, setArmed] = useState<Carry | null>(null);
+  /** how many questions have been marked so far (top to bottom) */
+  const [revealed, setRevealed] = useState(0);
+  /** submit → zoom out → marking → zoom back */
+  const [marking, setMarking] = useState(false);
+  const [zoom, setZoom] = useState(1);
+  const [layout, setLayout] = useState<Layout>("column");
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const viewBefore = useRef<{ zoom: number; layout: Layout }>({ zoom: 1, layout: "column" });
+  const userZoomed = useRef(false);
+
+  const total = questionCount(def); // questions to answer (marks can be more)
+  const answered = answeredCount(def, answers);
+  const pages = sheetsOf(def).length;
+  const order = useMemo(() => def.sections.flatMap((s) => s.questions.map((q) => q.id)), [def]);
+  const allMarked = !!grade && revealed >= order.length;
+  const locked = !!grade || marking;
+  const stack = stackSize(pages, layout);
+
+  // not signed in → back to the login page
+  useEffect(() => {
+    if (!authLoading && !user) router.replace("/");
+  }, [authLoading, user, router]);
+
+  // load: admin → the model answer; student → a saved submission (review it), otherwise the unsent draft
+  useEffect(() => {
+    if (!user) return;
+    if (isAdmin) {
+      const model = modelAnswers(def);
+      setAnswers(model);
+      setGrade(gradeActivity(def, model));
+      setRevealed(order.length);
+      setLoading(false);
+      return;
+    }
+    let alive = true;
+    (async () => {
+      try {
+        const p = await getActivityProgress(def.id, user.uid);
+        if (!alive) return;
+        if (isCurrentActivity(def, p)) {
+          setProgress(p);
+          setAnswers(p.answers ?? {});
+          setGrade(gradeActivity(def, p.answers ?? {}));
+          setRevealed(order.length);
+        } else {
+          // continue where they left off: the newer of this device's copy and the account's copy
+          const local = readLocalDraft(user.uid, def);
+          let cloud: ActivityDraft | null = null;
+          try {
+            cloud = await getActivityDraft(def.id, user.uid);
+          } catch (e) {
+            console.error(e);
+          }
+          if (!alive) return;
+          if (cloud && cloud.version !== def.version) cloud = null;
+          savedCloud.current = JSON.stringify(cloud?.answers ?? {});
+          const best = local && (!cloud || local.updatedAt >= cloud.updatedAt) ? local : cloud;
+          if (best && Object.keys(best.answers).length) {
+            setAnswers(best.answers);
+            restoreScroll.current = best.scroll ?? 0;
+            const n = answeredCount(def, best.answers);
+            if (n > 0) {
+              setSaveState("saved");
+              toast({ title: "Welcome back! 👋", description: `Your answers were restored — ${n} of ${total} answered. Carry on where you stopped.` });
+            }
+          }
+        }
+      } catch (e) {
+        console.error(e);
+      } finally {
+        if (alive) setLoading(false);
+      }
+    })();
+    return () => {
+      alive = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [user?.uid, isAdmin, def, order.length]);
+
+  /* ---------- keep the unsent answers: on this device at once, in the account a moment later ---------- */
+
+  const writeLocal = useCallback(() => {
+    if (!user) return;
+    const d: LocalDraft = { answers: answersRef.current, updatedAt: Date.now(), scroll: scrollFrac.current };
+    localStorage.setItem(draftKey(user.uid, def), JSON.stringify(d));
+  }, [user, def]);
+
+  const pushCloud = useCallback(async () => {
+    if (!user) return;
+    const a = answersRef.current;
+    const json = JSON.stringify(a);
+    if (!Object.keys(a).length || (json === savedCloud.current && Math.abs(scrollFrac.current - savedScroll.current) < 0.05)) return;
+    setSaveState("saving");
+    try {
+      await saveActivityDraft(user.uid, {
+        activityId: def.id,
+        version: def.version,
+        answers: a,
+        answered: answeredCount(def, a),
+        total,
+        scroll: scrollFrac.current,
+        updatedAt: Date.now(),
+      });
+      savedCloud.current = json;
+      savedScroll.current = scrollFrac.current;
+      setSaveState("saved");
+    } catch (e) {
+      console.error(e);
+      setSaveState("local"); // still kept on this device
+    }
+  }, [user, def, total]);
+
+  const canDraft = !!user && !grade && !marking && !loading && !isAdmin && !progress;
+  useEffect(() => {
+    answersRef.current = answers;
+    if (!canDraft) return;
+    writeLocal();
+    const t = setTimeout(pushCloud, 1500);
+    return () => clearTimeout(t);
+  }, [answers, canDraft, writeLocal, pushCloud]);
+
+  // leaving the page or switching tabs: save right away
+  useEffect(() => {
+    if (!canDraft) return;
+    const flush = () => {
+      writeLocal();
+      void pushCloud();
+    };
+    const onVis = () => document.visibilityState === "hidden" && flush();
+    document.addEventListener("visibilitychange", onVis);
+    window.addEventListener("pagehide", flush);
+    return () => {
+      document.removeEventListener("visibilitychange", onVis);
+      window.removeEventListener("pagehide", flush);
+    };
+  }, [canDraft, writeLocal, pushCloud]);
+
+  // back to the spot they had reached
+  useEffect(() => {
+    if (loading || restoreScroll.current === null) return;
+    const frac = restoreScroll.current;
+    restoreScroll.current = null;
+    const id = setTimeout(() => {
+      const el = scrollRef.current;
+      if (el) el.scrollTo({ top: frac * Math.max(0, el.scrollHeight - el.clientHeight), behavior: "smooth" });
+    }, 350);
+    return () => clearTimeout(id);
+  }, [loading]);
+
+  /* ---------- zoom ---------- */
+
+  const viewport = () => {
+    const el = scrollRef.current;
+    return { w: (el?.clientWidth ?? SHEET_W + MARGIN) - MARGIN, h: (el?.clientHeight ?? SHEET_H + MARGIN) - MARGIN };
+  };
+
+  /** one sheet wide, sheets one under another */
+  const fitWidth = useCallback(() => clampZ(Math.min(1, viewport().w / SHEET_W)), []);
+
+  /** every sheet fully in view: side by side or stacked, whichever is bigger */
+  const fitWhole = (): { zoom: number; layout: Layout } => {
+    const v = viewport();
+    const z = (l: Layout) => {
+      const s = stackSize(pages, l);
+      return Math.min(v.w / s.w, v.h / s.h);
+    };
+    const best: Layout = z("row") >= z("column") ? "row" : "column";
+    return { zoom: Math.max(0.15, Math.min(1, z(best))), layout: best };
+  };
+
+  // start at "fit width"; follow window resizes until the student zooms by hand
+  useEffect(() => {
+    const onResize = () => {
+      if (userZoomed.current) return;
+      setLayout("column");
+      setZoom(fitWidth());
+    };
+    onResize();
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, [fitWidth]);
+
+  const zoomBy = useCallback((d: number) => {
+    userZoomed.current = true;
+    setZoom((z) => clampZ(z + d));
+  }, []);
+
+  // ctrl / pinch + wheel zooms the paper, not the browser
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    const onWheel = (e: WheelEvent) => {
+      if (!e.ctrlKey) return;
+      e.preventDefault();
+      zoomBy(e.deltaY < 0 ? 0.1 : -0.1);
+    };
+    el.addEventListener("wheel", onWheel, { passive: false });
+    return () => el.removeEventListener("wheel", onWheel);
+  }, [zoomBy]);
+
+  const showWhole = () => {
+    const w = fitWhole();
+    setLayout(w.layout);
+    setZoom(w.zoom);
+    scrollRef.current?.scrollTo({ top: 0, left: 0, behavior: "smooth" });
+  };
+
+  /* ---------- answering ---------- */
+
+  const setAnswer = (id: string, v: string) => !locked && setAnswers((a) => ({ ...a, [id]: v }));
+
+  // a word / stamp can only sit in one place: moving it clears its old place
+  const place = (secId: string, qid: string, id: string) => {
+    if (locked) return;
+    const s = def.sections.find((x) => x.id === secId);
+    if (!s) return;
+    setAnswers((a) => {
+      const next = { ...a };
+      if (id) for (const q of s.questions) if (q.id !== qid && next[q.id] === id) next[q.id] = "";
+      next[qid] = id;
+      return next;
+    });
+  };
+  const dnd: Dnd = { armed, arm: setArmed, place, locked };
+
+  /* ---------- submit + marking ---------- */
+
+  const submit = async () => {
+    setConfirm(false);
+    if (grade || marking || progress || answered < total) return; // one attempt only
+    const g = gradeActivity(def, answers);
+    setArmed(null);
+    setMarking(true);
+
+    // 1) zoom out until the whole paper is in view
+    viewBefore.current = { zoom, layout };
+    showWhole();
+
+    // 2) then mark, top to bottom (see the effect below)
+    setTimeout(() => {
+      setRevealed(0);
+      setGrade(g);
+    }, 900);
+
+    if (!user || isAdmin) return;
+    localStorage.removeItem(draftKey(user.uid, def));
+    deleteActivityDraft(user.uid, def.id).catch((e) => console.error(e)); // submitted: no draft any more
+    const now = Date.now();
+    const next: ActivityProgress = {
+      activityId: def.id,
+      version: def.version,
+      userId: user.uid,
+      userName: studentName || null,
+      answers,
+      score: g.score,
+      maxScore: g.max,
+      attempts: 1,
+      bestScore: g.score,
+      firstSubmittedAt: now,
+      submittedAt: now,
+    };
+    setSaving(true);
+    try {
+      await saveActivityProgress(next);
+      setProgress(next);
+    } catch (e) {
+      console.error(e);
+      toast({ variant: "destructive", title: "Could not save your result", description: String((e as Error)?.message ?? e) });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  // one question after another
+  useEffect(() => {
+    if (!grade || revealed >= order.length) return;
+    const t = setTimeout(() => setRevealed((n) => n + 1), STEP_MS);
+    return () => clearTimeout(t);
+  }, [grade, revealed, order.length]);
+
+  // all marked → back to the student's view so they can read the reasons
+  useEffect(() => {
+    if (!marking || !allMarked) return;
+    const t = setTimeout(() => {
+      setLayout(viewBefore.current.layout);
+      setZoom(viewBefore.current.zoom);
+      setMarking(false);
+    }, 1800);
+    return () => clearTimeout(t);
+  }, [marking, allMarked]);
+
+  // admin: the model answer as a printable PDF (answer key)
+  const [pdfBusy, setPdfBusy] = useState(false);
+  const downloadModel = async () => {
+    setPdfBusy(true);
+    try {
+      const { modelAnswerPdf, modelAnswerFileName } = await import("@/components/activities/activity-pdf");
+      downloadBlob(await modelAnswerPdf(def), modelAnswerFileName(def));
+    } catch (e) {
+      console.error(e);
+      toast({ variant: "destructive", title: "Could not create the PDF", description: String((e as Error)?.message ?? e) });
+    } finally {
+      setPdfBusy(false);
+    }
+  };
+
+  const pct = grade ? Math.round((grade.score / grade.max) * 100) : 0;
+  const left = total - answered;
+  const canSubmit = !loading && !locked && left === 0;
+  const zoomAnim = marking ? "0.8s cubic-bezier(.4,0,.2,1)" : "0.25s ease-out";
+
+  const endSlot = (
+    <div className="mt-6 flex flex-col items-center gap-1.5">
+      {!grade && !marking ? (
+        <>
+          <Button onClick={() => setConfirm(true)} disabled={!canSubmit} className="bg-[#16164f] hover:bg-[#16164f]/90">
+            <Send className="mr-2 h-4 w-4" /> Submit my answers
+          </Button>
+          <span className="text-xs text-slate-400">{left ? `Answer all questions to submit — ${left} left` : "All answered — ready to submit"}</span>
+        </>
+      ) : allMarked && !isAdmin ? (
+        <span className="flex items-center gap-1.5 text-xs text-slate-400">
+          <Eye className="h-3.5 w-3.5" /> Submitted — this activity has one attempt.
+        </span>
+      ) : null}
+    </div>
+  );
+
+  return (
+    <>
+      <div className="flex h-dvh flex-col bg-muted/30">
+        {/* ── top bar ── */}
+        <header className="flex shrink-0 flex-wrap items-center gap-x-4 gap-y-2 border-b bg-background px-4 py-2">
+          <Button asChild variant="ghost" size="sm" className="-ml-2">
+            <Link href="/dashboard/activities">
+              <ArrowLeft className="mr-1 h-4 w-4" /> Activities
+            </Link>
+          </Button>
+          <div className="min-w-0">
+            <h1 className="truncate font-headline text-lg font-bold leading-tight">{def.title.replace(/^Individual Activity:\s*/, "")}</h1>
+            <p className="truncate text-xs text-muted-foreground">
+              {lessonLabel(def.lessons)} · {def.durationMin} min · {def.mode}
+            </p>
+          </div>
+
+          <div className="min-w-[10rem] flex-1">
+            {isAdmin ? (
+              <div className="flex items-center gap-2 text-xs text-muted-foreground">
+                <span className="rounded-full bg-sky-600 px-2.5 py-0.5 font-semibold text-white">Model answer</span>
+                Hover the <b className="font-serif italic text-sky-600">i</b> next to a mark to see why
+              </div>
+            ) : !grade && !marking ? (
+              <div className="max-w-xs">
+                <div className="flex justify-between gap-2 text-xs text-muted-foreground">
+                  <span>
+                    Answered <b className="text-foreground">{answered}</b> / {total}
+                  </span>
+                  {saveState === "saving" ? (
+                    <span className="flex items-center gap-1">
+                      <Loader2 className="h-3 w-3 animate-spin" /> Saving…
+                    </span>
+                  ) : saveState === "saved" ? (
+                    <span className="flex items-center gap-1 text-emerald-600" title="Your progress is saved to your account — you can leave and continue later">
+                      <Check className="h-3 w-3" /> Saved
+                    </span>
+                  ) : saveState === "local" ? (
+                    <span className="text-amber-600" title="Couldn't reach the server — your answers are kept on this device">
+                      Saved on this device
+                    </span>
+                  ) : (
+                    left > 0 && <span>{left} left</span>
+                  )}
+                </div>
+                <div className="mt-1 h-1.5 rounded-full bg-muted">
+                  <motion.div className="h-1.5 rounded-full bg-primary" animate={{ width: `${(answered / total) * 100}%` }} />
+                </div>
+              </div>
+            ) : marking || !allMarked ? (
+              <div className="flex items-center gap-2 text-sm font-medium text-[#f7861e]">
+                <motion.span animate={{ rotate: [0, -12, 0, 12, 0] }} transition={{ repeat: Infinity, duration: 0.8 }}>
+                  <PenLine className="h-4 w-4" />
+                </motion.span>
+                Marking your paper…
+              </div>
+            ) : (
+              <div className="flex items-center gap-2 text-xs text-muted-foreground">
+                <span className={`rounded-full px-2.5 py-0.5 font-semibold text-white ${pct >= 50 ? "bg-emerald-600" : "bg-red-600"}`}>
+                  {grade.score}/{grade.max} · {pct}%
+                </span>
+                Submitted — hover the ! marks to see why
+                {saving && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+              </div>
+            )}
+          </div>
+
+          {/* zoom */}
+          <div className="flex items-center rounded-md border bg-background">
+            <Button variant="ghost" size="icon" className="h-8 w-8" onClick={() => zoomBy(-0.1)} disabled={marking || zoom <= MIN_Z} aria-label="Zoom out">
+              <ZoomOut className="h-4 w-4" />
+            </Button>
+            <button
+              type="button"
+              onClick={() => {
+                userZoomed.current = false;
+                setLayout("column");
+                setZoom(fitWidth());
+              }}
+              disabled={marking}
+              title="Fit to width"
+              className="w-12 text-center text-xs font-semibold tabular-nums hover:text-primary"
+            >
+              {Math.round(zoom * 100)}%
+            </button>
+            <Button variant="ghost" size="icon" className="h-8 w-8" onClick={() => zoomBy(0.1)} disabled={marking || zoom >= MAX_Z} aria-label="Zoom in">
+              <ZoomIn className="h-4 w-4" />
+            </Button>
+            <Button
+              variant="ghost"
+              size="icon"
+              className="h-8 w-8 border-l"
+              onClick={() => {
+                userZoomed.current = true;
+                showWhole();
+              }}
+              disabled={marking}
+              title="Show the whole paper"
+              aria-label="Show the whole paper"
+            >
+              <Shrink className="h-4 w-4" />
+            </Button>
+          </div>
+
+          {isAdmin ? (
+            <Button size="sm" variant="outline" onClick={downloadModel} disabled={pdfBusy || loading}>
+              {pdfBusy ? <Loader2 className="mr-1.5 h-4 w-4 animate-spin" /> : <Download className="mr-1.5 h-4 w-4" />}
+              Model answer (PDF)
+            </Button>
+          ) : !grade && !marking ? (
+            <Button size="sm" onClick={() => setConfirm(true)} disabled={!canSubmit} title={left ? `Answer all questions first (${left} left)` : undefined}>
+              <Send className="mr-1.5 h-4 w-4" /> Submit
+            </Button>
+          ) : null}
+        </header>
+
+        {/* ── the A4 sheets ── */}
+        <div
+          ref={scrollRef}
+          onScroll={(e) => {
+            const el = e.currentTarget;
+            const room = el.scrollHeight - el.clientHeight;
+            scrollFrac.current = room > 0 ? el.scrollTop / room : 0; // remembered with the draft
+          }}
+          className="min-h-0 flex-1 overflow-auto bg-slate-200/70 dark:bg-slate-900"
+        >
+          {loading ? (
+            <div className="flex h-full items-center justify-center">
+              <Loader2 className="h-7 w-7 animate-spin text-muted-foreground" />
+            </div>
+          ) : (
+            <div className="relative mx-auto my-5" style={{ width: stack.w * zoom, height: stack.h * zoom, transition: `width ${zoomAnim}, height ${zoomAnim}` }}>
+              <div className="absolute left-0 top-0 origin-top-left" style={{ width: stack.w, transform: `scale(${zoom})`, transition: `transform ${zoomAnim}` }}>
+                <ActivityPaper
+                  def={def}
+                  answers={answers}
+                  grade={grade}
+                  revealed={revealed}
+                  locked={locked}
+                  seed={`${uid}:${def.id}`}
+                  dnd={dnd}
+                  setAnswer={setAnswer}
+                  layout={layout}
+                  endSlot={isAdmin ? undefined : endSlot}
+                  model={isAdmin}
+                />
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+
+      <AlertDialog open={confirm} onOpenChange={setConfirm}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Submit your answers?</AlertDialogTitle>
+            <AlertDialogDescription>
+              {isAdmin
+                ? "Preview mode — nothing is saved."
+                : "You have one attempt. After you submit, the paper is marked and your answers can't be changed."}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Check again</AlertDialogCancel>
+            <AlertDialogAction onClick={submit}>Submit</AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+    </>
+  );
+}

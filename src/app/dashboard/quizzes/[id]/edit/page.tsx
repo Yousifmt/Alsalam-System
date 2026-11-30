@@ -1,9 +1,10 @@
 "use client";
 
+import { PageHeader } from "@/components/dashboard/page-header";
 import { useEffect, useState } from "react";
 import { useParams } from "next/navigation";
 import Link from "next/link";
-import { Loader2, ArrowLeft } from "lucide-react";
+import { Loader2, ArrowLeft, PencilRuler } from "lucide-react";
 
 import { QuizBuilderForm } from "@/components/dashboard/quiz-builder-form";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -71,14 +72,13 @@ export default function EditQuizPage() {
   return (
     <div className="space-y-6">
       <div>
-        <Button asChild variant="outline" size="sm" className="mb-4">
+        <Button asChild variant="ghost" size="sm" className="mb-3 -ml-2 rounded-full text-muted-foreground hover:text-foreground">
           <Link href="/dashboard/quizzes">
             <ArrowLeft className="mr-2 h-4 w-4" />
             Back to All Quizzes
           </Link>
         </Button>
-        <h1 className="text-3xl font-bold font-headline">Edit Quiz</h1>
-        <p className="text-muted-foreground">Modify the details of your quiz below.</p>
+        <PageHeader icon={PencilRuler} eyebrow="Manage" title="Edit Quiz" description="Modify the details of your quiz below." />
       </div>
 
       <div className="grid gap-8 md:grid-cols-3">

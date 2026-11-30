@@ -1,0 +1,181 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import Link from "next/link";
+import { Check, Clock, ClipboardPen, Eye, ListChecks, Lock, Play, Trophy } from "lucide-react";
+
+import { Button } from "@/components/ui/button";
+import { PageHeader } from "@/components/dashboard/page-header";
+import { BatchActivitiesDashboard } from "@/components/dashboard/batch-activities-dashboard";
+import { useAuth } from "@/context/auth-context";
+import { ACTIVITIES, chapterRows, isCurrentActivity, lessonLabel } from "@/lib/activities";
+import { answeredCount, maxScore, questionCount } from "@/lib/activities/grading";
+import type { ActivityProgress, Answers } from "@/lib/activities/types";
+import { getMyActivities, getMyActivityDrafts } from "@/services/activity-service";
+
+const pctOf = (a: number, b: number) => (b ? Math.round((a / b) * 100) : 0);
+
+/** an activity started but not submitted: how far the student got */
+type InProgress = { answered: number; total: number };
+
+export default function ActivitiesPage() {
+  const { role, user } = useAuth();
+  const isAdmin = role === "admin";
+  const [mine, setMine] = useState<Record<string, ActivityProgress>>({});
+  const [started, setStarted] = useState<Record<string, InProgress>>({});
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    if (!user) return;
+    if (isAdmin) {
+      setLoading(false);
+      return;
+    }
+    Promise.all([getMyActivities(user.uid), getMyActivityDrafts(user.uid).catch(() => ({}) as Awaited<ReturnType<typeof getMyActivityDrafts>>)])
+      .then(([results, drafts]) => {
+        setMine(results);
+        // unsent work: the account's copy, or this device's copy if it is newer
+        const out: Record<string, InProgress> = {};
+        for (const a of ACTIVITIES) {
+          if (isCurrentActivity(a, results[a.id])) continue;
+          let answers: Answers | undefined;
+          let when = 0;
+          const cloud = drafts[a.id];
+          if (cloud && cloud.version === a.version) {
+            answers = cloud.answers;
+            when = cloud.updatedAt;
+          }
+          try {
+            const raw = localStorage.getItem(`activity-draft:${user.uid}:${a.id}:v${a.version}`);
+            const local = raw ? JSON.parse(raw) : null;
+            const localAnswers: Answers | undefined = local && "answers" in local ? local.answers : local ?? undefined;
+            if (localAnswers && (local?.updatedAt ?? 0) >= when) answers = localAnswers;
+          } catch {
+            /* ignore a broken local copy */
+          }
+          const n = answers ? answeredCount(a, answers) : 0;
+          if (n > 0) out[a.id] = { answered: n, total: questionCount(a) };
+        }
+        setStarted(out);
+      })
+      .catch((e) => console.error(e))
+      .finally(() => setLoading(false));
+  }, [user, isAdmin]);
+
+  const rows = chapterRows();
+  const done = ACTIVITIES.filter((a) => isCurrentActivity(a, mine[a.id])).length;
+
+  return (
+    <div className="w-full space-y-6">
+      <PageHeader
+        icon={ClipboardPen}
+        eyebrow={isAdmin ? "Manage" : "Practice"}
+        title="Activities"
+        description="One activity per chapter — answer, submit, and see right away what you got right and why."
+        actions={
+          !isAdmin &&
+          !loading && (
+            <div className="flex items-center gap-2 rounded-full border border-amber-500/30 bg-amber-500/10 px-3.5 py-1.5 text-sm shadow-sm">
+              <Trophy className="h-4 w-4 text-amber-500" />
+              <b>{done}</b>
+              <span className="text-muted-foreground">/ {ACTIVITIES.length} done</span>
+            </div>
+          )
+        }
+      />
+
+      {isAdmin && <BatchActivitiesDashboard />}
+
+      <ol className="space-y-4">
+        {rows.map((row) => {
+          const a = row.activity;
+          const p = a && isCurrentActivity(a, mine[a.id]) ? mine[a.id] : undefined;
+          const wip = a && !p ? started[a.id] : undefined;
+          const label = row.lessons.length > 1 ? `${row.lessons[0]}–${row.lessons[row.lessons.length - 1]}` : String(row.lessons[0]);
+          return (
+            <li
+              key={row.lessons.join("-")}
+              className={`group relative overflow-hidden rounded-2xl border border-border/70 bg-card text-card-foreground shadow-sm transition-all duration-200 ${a ? "hover:-translate-y-0.5 hover:border-accent/40 hover:shadow-xl hover:shadow-[hsl(230_50%_25%/0.08)]" : "opacity-70"}`}
+            >
+              {a && <span aria-hidden className="pointer-events-none absolute inset-y-0 left-0 w-1 bg-gradient-to-b from-accent to-amber-300 opacity-0 transition-opacity group-hover:opacity-100" />}
+              <div className="flex flex-wrap items-center gap-4 p-4">
+                <div
+                  className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl border-2 text-sm font-bold ${
+                    p
+                      ? "border-emerald-500 bg-emerald-500 text-white"
+                      : wip
+                      ? "border-amber-500 text-amber-600"
+                      : a
+                      ? "border-transparent bg-gradient-to-br from-[hsl(230_50%_28%)] to-[hsl(230_55%_16%)] text-accent shadow-md shadow-[hsl(230_50%_25%/0.25)]"
+                      : "border-muted-foreground/30 text-muted-foreground"
+                  }`}
+                >
+                  {p ? <Check className="h-5 w-5" strokeWidth={3} /> : label}
+                </div>
+
+                <div className="min-w-0 flex-1">
+                  <div className="text-xs font-medium text-muted-foreground">{lessonLabel(row.lessons)}</div>
+                  <div className="truncate text-base font-semibold">{row.titles.join(" · ")}</div>
+                  {a ? (
+                    <p className="truncate text-sm text-muted-foreground">
+                      <span className="font-medium text-foreground">{a.title.replace(/^Individual Activity:\s*/, "")}</span> — {a.summary}
+                    </p>
+                  ) : (
+                    <p className="text-sm text-muted-foreground">Activity coming soon.</p>
+                  )}
+                </div>
+
+                {a && (
+                  <div className="hidden items-center gap-3 text-xs text-muted-foreground md:flex">
+                    <span className="flex items-center gap-1">
+                      <ListChecks className="h-3.5 w-3.5" /> {maxScore(a)} marks
+                    </span>
+                    <span className="flex items-center gap-1">
+                      <Clock className="h-3.5 w-3.5" /> {a.durationMin} min
+                    </span>
+                  </div>
+                )}
+
+                {a && !isAdmin && !loading && (
+                  <div className="flex flex-col items-end gap-0.5">
+                    {p ? (
+                      <>
+                        <span className="rounded-full bg-emerald-600 px-2.5 py-0.5 text-xs font-semibold text-white">
+                          Done · {p.score}/{p.maxScore} ({pctOf(p.score, p.maxScore)}%)
+                        </span>
+                      </>
+                    ) : wip ? (
+                      <>
+                        <span className="rounded-full bg-amber-500 px-2.5 py-0.5 text-xs font-semibold text-white">
+                          In progress · {wip.answered}/{wip.total}
+                        </span>
+                        <span className="h-1 w-24 overflow-hidden rounded-full bg-muted">
+                          <span className="block h-1 rounded-full bg-amber-500" style={{ width: `${pctOf(wip.answered, wip.total)}%` }} />
+                        </span>
+                      </>
+                    ) : (
+                      <span className="rounded-full bg-muted px-2.5 py-0.5 text-xs font-semibold text-muted-foreground">Not started</span>
+                    )}
+                  </div>
+                )}
+
+                {a ? (
+                  <Button asChild size="sm" className={`rounded-xl shadow-sm ${wip && !isAdmin ? "bg-amber-500 hover:bg-amber-600" : ""}`}>
+                    <Link href={`/activity/${a.id}`}>
+                      {isAdmin || p ? <Eye className="mr-1.5 h-4 w-4" /> : <Play className="mr-1.5 h-4 w-4" />}
+                      {isAdmin ? "Model answer" : p ? "Review" : wip ? "Continue" : "Start"}
+                    </Link>
+                  </Button>
+                ) : (
+                  <span className="flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-xs text-muted-foreground">
+                    <Lock className="h-3.5 w-3.5" /> Coming soon
+                  </span>
+                )}
+              </div>
+            </li>
+          );
+        })}
+      </ol>
+    </div>
+  );
+}

@@ -1,0 +1,228 @@
+import type { ActivityDefinition } from "./types";
+
+/** Lesson 6 — Secure Cloud Network Architecture (6A cloud infrastructure, 6B embedded systems & zero trust). From the slides. */
+export const cloudArchitecture: ActivityDefinition = {
+  id: "l6-cloud-architecture",
+  version: 2,
+  title: "Individual Activity: Cloud & Zero Trust",
+  lessons: [6],
+  durationMin: 25,
+  mode: "Work alone",
+  summary: "Shared responsibility, service models, decentralised systems, SDN, cloud terms and ICS — flip, swipe, tick, label and solve.",
+  sections: [
+    /* ---------------- page 1 ---------------- */
+    {
+      id: "A",
+      title: "A. Who Secures It?",
+      hint: "(IaaS cloud — tap each card to flip it to the side that is responsible)",
+      choices: [
+        { id: "customer", label: "Customer", tone: "blue", means: "the company using the cloud secures this part itself" },
+        { id: "provider", label: "Cloud provider", tone: "violet", means: "the cloud company secures this part of its own infrastructure" },
+      ],
+      questions: [
+        { id: "A1", kind: "flip", text: "Physical security of the datacenter", answer: "provider", explain: "The provider owns the datacenters, so it secures the buildings and hardware." },
+        { id: "A2", kind: "flip", text: "User identity management", answer: "customer", explain: "The customer manages its own users and their identities." },
+        { id: "A3", kind: "flip", text: "DDoS protection of the provider's network", answer: "provider", explain: "Protecting the foundational network (e.g. against DDoS) is the provider's job." },
+        { id: "A4", kind: "flip", text: "Encryption keys and how they are protected", answer: "customer", explain: "The customer configures encryption and must protect its keys." },
+        { id: "A5", kind: "flip", text: "Keeping one tenant's resources isolated from another's", answer: "provider", explain: "Isolating tenants from each other is part of the provider's infrastructure security." },
+        { id: "A6", kind: "flip", text: "Security settings of its own data and applications", answer: "customer", explain: "Data and application security configuration is the customer's responsibility." },
+      ],
+    },
+    {
+      id: "B",
+      title: "B. Service Models",
+      hint: "(one tick per row)",
+      rowHeading: "What you get",
+      columns: [
+        { id: "iaas", label: "IaaS", means: "Infrastructure as a Service — you rent virtual servers and manage the OS yourself" },
+        { id: "paas", label: "PaaS", means: "Platform as a Service — you deploy your code on a platform the provider runs" },
+        { id: "saas", label: "SaaS", means: "Software as a Service — you use a finished application" },
+      ],
+      questions: [
+        { id: "B1", kind: "grid", text: "Virtual servers — you install and patch the OS yourself", answer: "iaas", explain: "IaaS: the provider gives infrastructure (servers, storage, network); you manage the OS and up." },
+        { id: "B2", kind: "grid", text: "You upload your code; the provider runs the OS and runtime", answer: "paas", explain: "PaaS: the provider runs the platform; you bring the application." },
+        { id: "B3", kind: "grid", text: "A ready-to-use web email service", answer: "saas", explain: "SaaS: you just use the finished software." },
+      ],
+    },
+    /* ---------------- page 2 ---------------- */
+    {
+      id: "C",
+      title: "C. Centralized or Decentralized?",
+      hint: "(swipe each card — or use the arrows)",
+      page: 2,
+      choices: [
+        { id: "central", label: "Centralized", tone: "orange", means: "all processing and storage happens in one place that everyone relies on" },
+        { id: "decentral", label: "Decentralized", tone: "teal", means: "processing and storage are spread across many locations or devices" },
+      ],
+      questions: [
+        { id: "C1", kind: "swipe", text: "Blockchain", answer: "decentral", explain: "A blockchain ledger is copied across many peers — decentralized." },
+        { id: "C2", kind: "swipe", text: "One main server that every user depends on", answer: "central", explain: "Everything relies on one central server — centralized." },
+        { id: "C3", kind: "swipe", text: "Content Delivery Network (CDN)", answer: "decentral", explain: "A CDN keeps copies of content on servers in many locations — decentralized." },
+        { id: "C4", kind: "swipe", text: "All data processed in a single datacenter", answer: "central", explain: "One location does all the processing — centralized." },
+        { id: "C5", kind: "swipe", text: "TOR (The Onion Router)", answer: "decentral", explain: "TOR routes traffic through many volunteer relays — decentralized." },
+      ],
+    },
+    {
+      id: "D",
+      title: "D. The Three Planes of SDN",
+      hint: "(drag a name onto each box; 2 names are extra)",
+      page: 2,
+      pool: [
+        { id: "control", text: "Control plane", means: "the plane that decides how traffic is prioritized, secured and where it is switched" },
+        { id: "vpc", text: "VPC", means: "a private network segment in a public cloud — not an SDN plane" },
+        { id: "management", text: "Management plane", means: "the plane that monitors traffic conditions and network status" },
+        { id: "data", text: "Data plane", means: "the plane that switches and routes the traffic" },
+        { id: "edge", text: "Edge computing", means: "processing data close to where it is created — not an SDN plane" },
+      ],
+      questions: [
+        { id: "D1", kind: "label", icon: "eye", caption: "Monitors traffic conditions and network status", answer: "management", explain: "The management plane monitors traffic conditions and network status." },
+        { id: "D2", kind: "label", icon: "brain", link: "informs", caption: "Decides how traffic is prioritized, secured and where it goes", answer: "control", explain: "The control plane makes the decisions about how traffic is prioritized, secured and switched." },
+        { id: "D3", kind: "label", icon: "route", link: "instructs", caption: "Actually switches and routes the traffic", answer: "data", explain: "The data plane handles the switching and routing of traffic and enforces the access controls." },
+      ],
+    },
+    {
+      id: "G",
+      title: "E. Multiple Choice",
+      hint: "(circle one)",
+      page: 2,
+      questions: [
+        {
+          id: "G1",
+          kind: "mcq",
+          prompt: "A university stores student data with two different cloud providers. This is…",
+          answer: "diversity",
+          options: [
+            { id: "lb", text: "Load balancing", why: "Load balancing spreads requests across servers — not across providers." },
+            { id: "parallel", text: "Parallel processing", why: "Parallel processing splits one job across processors." },
+            { id: "diversity", text: "Platform diversity" },
+            { id: "cluster", text: "Clustering", why: "A cluster is a group of nodes sharing one workload." },
+          ],
+          explain: "Using more than one platform or provider is platform diversity — one provider's failure doesn't take everything down.",
+        },
+        {
+          id: "G2",
+          kind: "mcq",
+          prompt: "Which of these gives high availability in a cloud environment?",
+          answer: "lb",
+          options: [
+            { id: "broker", text: "Access broker", why: "A cloud access security broker enforces policy — it doesn't keep services up." },
+            { id: "hsm", text: "Cloud HSM", why: "A cloud HSM protects keys." },
+            { id: "waf", text: "WAF", why: "A WAF blocks web attacks." },
+            { id: "lb", text: "Load balancer" },
+          ],
+          explain: "A load balancer spreads traffic across several servers, so the service stays up if one fails.",
+        },
+        {
+          id: "G3",
+          kind: "mcq",
+          prompt: "A company moving to the cloud has a small IT team for the move and the support. What fits best?",
+          answer: "sase",
+          options: [
+            { id: "ips", text: "IPS", why: "An IPS is one control the team would still have to run themselves." },
+            { id: "waf", text: "WAF", why: "A WAF only protects web applications." },
+            { id: "sase", text: "SASE" },
+            { id: "iam", text: "IAM", why: "IAM covers identities only." },
+          ],
+          explain: "SASE (Secure Access Service Edge) delivers networking and security together as a cloud service — little to run in-house.",
+        },
+      ],
+    },
+    /* ---------------- page 3 ---------------- */
+    {
+      id: "E",
+      title: "F. Spot the Error",
+      hint: "(click the ONE wrong word in each sentence)",
+      page: 3,
+      questions: [
+        {
+          id: "E1",
+          kind: "wrongword",
+          parts: [
+            "A ",
+            { id: "vpc", word: "VPC", why: "VPC is the right term for a private segment in a public cloud." },
+            " is a ",
+            { id: "private", word: "private", why: "A VPC is private — that part is right." },
+            " network segment shared by ",
+            { id: "many", word: "many" },
+            " consumers on a public cloud.",
+          ],
+          answer: "many",
+          fix: "a VPC is for a SINGLE cloud consumer.",
+          explain: "A Virtual Private Cloud is a private network segment made available to a single consumer on a public cloud.",
+        },
+        {
+          id: "E2",
+          kind: "wrongword",
+          parts: [
+            "With ",
+            { id: "serverless", word: "serverless", why: "Serverless is the model described here — that part is right." },
+            " computing, the ",
+            { id: "provider", word: "provider", why: "The provider does manage the infrastructure — that part is right." },
+            " manages the infrastructure and you pay for ",
+            { id: "reserved", word: "reserved" },
+            " servers.",
+          ],
+          answer: "reserved",
+          fix: "you pay only for the ACTUAL USAGE of the application.",
+          explain: "Serverless: the provider manages the infrastructure and allocates resources as needed, charging only for actual usage.",
+        },
+        {
+          id: "E3",
+          kind: "wrongword",
+          parts: [
+            { id: "zt", word: "Zero Trust", why: "Zero Trust is the model described here — that part is right." },
+            " assumes that devices inside the ",
+            { id: "perimeter", word: "perimeter", why: "The sentence is about the network perimeter — that part is right." },
+            " are ",
+            { id: "trusted", word: "trusted" },
+            ".",
+          ],
+          answer: "trusted",
+          fix: "Zero Trust trusts NOTHING by default — “never trust, always verify”.",
+          explain: "Zero Trust assumes no device, user or service is trusted, whether inside or outside the perimeter.",
+        },
+        {
+          id: "E4",
+          kind: "wrongword",
+          parts: [
+            "A ",
+            { id: "lb", word: "load balancer", why: "A load balancer is the right device for high availability here." },
+            " gives high ",
+            { id: "availability", word: "availability", why: "It does give availability — that part is right." },
+            " by sending all requests to ",
+            { id: "one", word: "one" },
+            " server.",
+          ],
+          answer: "one",
+          fix: "a load balancer spreads requests across MANY servers.",
+          explain: "A load balancer distributes requests across a pool of servers, so one failure doesn't stop the service.",
+        },
+      ],
+    },
+    {
+      id: "F",
+      title: "G. Mystery System",
+      hint: "(fewer clues needed = more marks)",
+      page: 3,
+      questions: [
+        {
+          id: "F1",
+          kind: "mystery",
+          clues: [
+            "I watch and control industrial processes spread over large areas, like power grids and pipelines.",
+            "I gather data from PLCs and show it to operators on an HMI.",
+            "My name stands for Supervisory Control and Data Acquisition.",
+          ],
+          answer: "scada",
+          options: [
+            { id: "plc", text: "PLC", why: "A PLC controls one machine or process — it is one of the devices SCADA collects data from." },
+            { id: "scada", text: "SCADA" },
+            { id: "hmi", text: "HMI", why: "An HMI is the screen operators use — SCADA shows its data there." },
+            { id: "rtos", text: "RTOS", why: "A real-time operating system runs inside embedded devices — it doesn't supervise a whole grid." },
+          ],
+          explain: "SCADA (Supervisory Control and Data Acquisition) supervises industrial control systems over large areas, collecting data from PLCs and showing it on HMIs.",
+        },
+      ],
+    },
+  ],
+};

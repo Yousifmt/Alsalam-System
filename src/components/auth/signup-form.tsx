@@ -10,12 +10,12 @@ import { doc, setDoc, serverTimestamp } from "firebase/firestore";
 import { app, db } from "@/lib/firebase";
 import { useToast } from "@/hooks/use-toast";
 import { Eye, EyeOff, Loader2 } from "lucide-react";
-import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 
 const auth = getAuth(app);
 
-// Keep your existing admin code logic
-const ADMIN_pass = "sy0-701-admin-353535";
+// Admin accounts are NOT created here: anything in this file is visible in the
+// browser. To make an admin, set users/{uid}.role = "admin" in the Firebase
+// Console (the security rules stop students from doing it themselves).
 
 // Student code (case-insensitive). You can also set NEXT_PUBLIC_STUDENT_CODE to override.
 const STUDENT_CODE =
@@ -28,13 +28,9 @@ export function SignupForm() {
   const { toast } = useToast();
 
   // form state
-  const [role, setRole] = useState<"student" | "admin">("student");
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
-
   const [studentCode, setStudentCode] = useState("");
-  const [adminCode, setAdminCode] = useState("");
-
   const [password, setPassword] = useState("");
   const [repeatPassword, setRepeatPassword] = useState("");
 
@@ -53,18 +49,10 @@ export function SignupForm() {
       return;
     }
 
-    // ---- Access-code checks BEFORE creating the user ----
-    if (role === "admin") {
-      if (adminCode !== ADMIN_pass) {
-        setError("Invalid admin code.");
-        return;
-      }
-    } else {
-      // role === "student" -> case-insensitive check for sy0-701
-      if (normalize(studentCode) !== normalize(STUDENT_CODE)) {
-        setError("Invalid student access code.");
-        return;
-      }
+    // ---- Access-code check BEFORE creating the user ----
+    if (normalize(studentCode) !== normalize(STUDENT_CODE)) {
+      setError("Invalid student access code.");
+      return;
     }
 
     setLoading(true);
@@ -73,14 +61,14 @@ export function SignupForm() {
       const userCred = await createUserWithEmailAndPassword(auth, email, password);
       const user = userCred.user;
 
-      // Save user profile with chosen role
+      // Save the profile — always a student (admins are promoted in the Firebase Console).
       await setDoc(
         doc(db, "users", user.uid),
         {
           uid: user.uid,
           email: user.email,
           name,
-          role, // "student" or "admin"
+          role: "student",
           createdAt: serverTimestamp(),
         },
         { merge: true }
@@ -92,10 +80,15 @@ export function SignupForm() {
       });
       router.push("/dashboard");
     } catch (err: any) {
-      if (err?.code === "auth/email-already-in-use") {
+      const code = err?.code ?? "";
+      if (code === "auth/email-already-in-use") {
         setError("This email address is already in use. Please use a different email or log in.");
+      } else if (code === "auth/weak-password") {
+        setError("Password is too weak. Please use a longer password.");
+      } else if (code === "auth/invalid-email") {
+        setError("Please enter a valid email address.");
       } else {
-        setError(err?.message ?? "Failed to sign up.");
+        setError("Failed to sign up. Please try again.");
       }
       console.error(err);
     } finally {
@@ -105,54 +98,17 @@ export function SignupForm() {
 
   return (
     <form onSubmit={handleSubmit} className="space-y-4">
-      {/* Role toggle (kept as before) */}
       <div className="space-y-2">
-        <Label>Role</Label>
-        <RadioGroup
-          value={role}
-          onValueChange={(value) => setRole(value as "student" | "admin")}
-          className="flex gap-4"
-        >
-          <div className="flex items-center space-x-2">
-            <RadioGroupItem value="student" id="r1" />
-            <Label htmlFor="r1">Student</Label>
-          </div>
-          <div className="flex items-center space-x-2">
-            <RadioGroupItem value="admin" id="r2" />
-            <Label htmlFor="r2">Admin</Label>
-          </div>
-        </RadioGroup>
+        <Label htmlFor="student-code">Student Access Code</Label>
+        <Input
+          id="student-code"
+          type="password"
+          placeholder=" (case-insensitive)"
+          required
+          value={studentCode}
+          onChange={(e) => setStudentCode(e.target.value)}
+        />
       </div>
-
-      {/* Admin Code (shown only if Admin) */}
-      {role === "admin" && (
-        <div className="space-y-2">
-          <Label htmlFor="admin-code">Admin Code</Label>
-          <Input
-            id="admin-pass"
-            type="password"
-            placeholder="Enter admin password"
-            required
-            value={adminCode}
-            onChange={(e) => setAdminCode(e.target.value)}
-          />
-        </div>
-      )}
-
-      {/* Student Access Code (shown only if Student) */}
-      {role === "student" && (
-        <div className="space-y-2">
-          <Label htmlFor="student-code">Student Access Code</Label>
-          <Input
-            id="student-code"
-            type="password"
-            placeholder=" (case-insensitive)"
-            required
-            value={studentCode}
-            onChange={(e) => setStudentCode(e.target.value)}
-          />
-        </div>
-      )}
 
       <div className="space-y-2">
         <Label htmlFor="name">Full Name</Label>

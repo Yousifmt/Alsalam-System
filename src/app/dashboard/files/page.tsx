@@ -1,6 +1,7 @@
 // FILE: src/app/dashboard/files/page.tsx
 "use client";
 
+import { PageHeader } from "@/components/dashboard/page-header";
 import React, { useEffect, useRef, useState, useMemo } from "react";
 import { useAuth } from "@/context/auth-context";
 import { db } from "@/lib/firebase";
@@ -69,6 +70,7 @@ import {
   Loader2,
   Shield,
   Cpu,
+  FolderOpen,
 } from "lucide-react";
 
 /* ----------------------------------------------------------------------------
@@ -709,22 +711,15 @@ export default function FilesPage() {
   return (
     <div className="space-y-6 max-w-full overflow-x-hidden px-2 sm:px-0">
       {/* Header */}
-      <div className="flex items-center justify-between gap-3">
-        <div className="min-w-0">
-          <h1 className="text-2xl sm:text-3xl font-bold font-headline truncate">
-            {isStudent ? "Files" : "File Management"}
-          </h1>
-          <p className="text-muted-foreground text-sm sm:text-base">
-            {isStudent
-              ? "Download shared files."
-              : "Upload, assign, and organize files (per-section ordering)."}
-          </p>
-        </div>
-
-        {isAdmin && (
+      <PageHeader
+        icon={FolderOpen}
+        eyebrow={isStudent ? "Study material" : "Manage"}
+        title={isStudent ? "Files" : "File Management"}
+        description={isStudent ? "Download shared files." : "Upload, assign, and organize files (per-section ordering)."}
+        actions={isAdmin && (
           <div className="shrink-0">
             <Button
-              className="bg-accent text-accent-foreground hover:bg-accent/90 w-full sm:w-auto"
+              className="w-full rounded-xl bg-accent text-accent-foreground shadow-md shadow-accent/25 hover:bg-accent/90 sm:w-auto"
               onClick={handleUploadClick}
               disabled={uploading}
             >
@@ -744,7 +739,7 @@ export default function FilesPage() {
             />
           </div>
         )}
-      </div>
+      />
 
       {/* Student first-time chooser */}
       {isStudent && showChooser && (
@@ -826,11 +821,9 @@ export default function FilesPage() {
       <Card className="w-full overflow-hidden">
         <CardHeader className="px-3 sm:px-6">
           <CardTitle>All Files</CardTitle>
-          <CardDescription>
-            {isStudent
-              ? "Files are grouped by section (Security+ / A+ Core 1 / A+ Core 2) plus any unassigned files."
-              : "Assign files and choose their order per section using the number dropdown."}
-          </CardDescription>
+          {!isStudent && (
+            <CardDescription>Assign files and choose their order per section using the number dropdown.</CardDescription>
+          )}
         </CardHeader>
 
         <CardContent className="px-3 sm:px-6">

@@ -1,7 +1,5 @@
-// FILE: src/lib/types.ts
 /* =========================================================
- * Central TypeScript models for Quiz & Evaluations
- * (Consolidated + course-assignment support)
+ * Central TypeScript models for Quiz, Appeals & Evaluations
  * ========================================================= */
 
 export type QuestionType = "multiple-choice" | "checkbox" | "short-answer";
@@ -28,6 +26,27 @@ export interface Question {
   imageUrl?: string | null;
 }
 
+// ========================= Appeals =========================
+
+export type QuizAppealStatus = "pending" | "replied";
+
+export interface QuizAppealReply {
+  message: string;
+  repliedAt: number;
+  repliedBy: string;
+  repliedByName?: string | null;
+}
+
+export interface QuizAppeal {
+  id: string;
+  message: string;
+  createdAt: number;
+  studentId: string;
+  studentName?: string | null;
+  status: QuizAppealStatus;
+  adminReply?: QuizAppealReply | null;
+}
+
 // ========================= Attempts & Sessions =========================
 
 export interface QuizResult {
@@ -41,6 +60,7 @@ export interface QuizResult {
     isCorrect: boolean;
   }[];
   isPractice?: boolean;
+  appeals?: QuizAppeal[];
 }
 
 export interface QuizSession {
@@ -60,7 +80,12 @@ export interface ScoringConfig {
 
 // ========================= Quiz & Related =========================
 
-export type QuizStatus = "Not Started" | "In Progress" | "Completed" | "Archived" | "Draft";
+export type QuizStatus =
+  | "Not Started"
+  | "In Progress"
+  | "Completed"
+  | "Archived"
+  | "Draft";
 
 export interface Quiz {
   id: string;
@@ -78,10 +103,9 @@ export interface Quiz {
   scoring?: ScoringConfig; // how to display final grade
   archived?: boolean; // explicit archived flag (compat)
   order?: number; // for manual ordering
-  course?: CourseTag; // ← NEW: assignment to course (default 'unassigned')
-  hidden?: boolean;   // NEW: hide from students; visible only in Admin > Hidden
+  course?: CourseTag; // assignment to course
+  hidden?: boolean; // hide from students; visible only in Admin > Hidden
   practiceModeLocked?: boolean;
-
 }
 
 export interface UserQuiz extends Omit<Quiz, "id"> {
@@ -138,7 +162,12 @@ export interface Evaluation {
     summarizationAbility: EvaluationCriterion;
     deviceUsage: EvaluationCriterion;
   };
-  overallRating: "Excellent" | "Very Good" | "Good" | "Acceptable" | "Needs Improvement";
+  overallRating:
+    | "Excellent"
+    | "Very Good"
+    | "Good"
+    | "Acceptable"
+    | "Needs Improvement";
 }
 
 export interface FinalEvaluation {
@@ -179,6 +208,14 @@ export interface FinalEvaluation {
   };
   trainerNotes?: string | null;
 
-  overallRating: "Excellent" | "Very Good" | "Good" | "Acceptable" | "Needs Improvement";
-  finalRecommendation: "Ready for Security+ exam" | "Needs review before exam" | "Re-study recommended";
+  overallRating:
+    | "Excellent"
+    | "Very Good"
+    | "Good"
+    | "Acceptable"
+    | "Needs Improvement";
+  finalRecommendation:
+    | "Ready for Security+ exam"
+    | "Needs review before exam"
+    | "Re-study recommended";
 }

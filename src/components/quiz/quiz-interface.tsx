@@ -418,9 +418,8 @@ export function QuizInterface({
   const currentQuestion = processedQuestions[currentQuestionIndex];
   if (!currentQuestion) return <p>Loading question...</p>;
 
-  const inputsDisabled = useMemo(() => {
-    return role === "admin" || (!isPractice && isGraded);
-  }, [role, isPractice, isGraded]);
+  // Plain value (not a hook): this runs after an early return above.
+  const inputsDisabled = role === "admin" || (!isPractice && isGraded);
 
   const isCurrentSaved = !!savedQuestions[currentQuestion.id];
 

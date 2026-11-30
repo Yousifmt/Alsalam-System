@@ -3,8 +3,8 @@
 
 import { generateQuizQuestions } from "@/ai/flows/generate-quiz-questions";
 import { z } from "zod";
-import type { Quiz, Question } from "@/lib/types";
-import { createQuiz } from "@/services/quiz-service";
+import type { Quiz } from "@/lib/types";
+import { requireAdmin } from "@/lib/server-auth";
 
 const QuizGenerationSchema = z.object({
   topic: z.string().min(3, { message: "Topic must be at least 3 characters long." }),
@@ -32,7 +32,14 @@ export async function generateQuizAction(
   if (!rawFormData.topic && !rawFormData.numQuestions && !(rawFormData.pdfFile as File)?.size) {
     return { state: 'idle' };
   }
-  
+
+  // Server actions are public endpoints: only a signed-in admin may use the AI quota.
+  try {
+    await requireAdmin(formData.get("idToken") as string | null);
+  } catch (e) {
+    return { state: 'error', message: (e as Error).message };
+  }
+
   const validatedFields = QuizGenerationSchema.safeParse(rawFormData);
 
   if (!validatedFields.success) {
@@ -58,7 +65,11 @@ export async function generateQuizAction(
     if (result && result.questions) {
       const generatedQuiz: Omit<Quiz, 'id'> = {
         title: topic,
-        questions: result.questions.map((q, i) => ({ ...q, id: `gen-${Date.now()}-${i}` })),
+        questions: result.questions.map((q, i) => ({
+          ...q,
+          id: `gen-${Date.now()}-${i}`,
+          type: 'multiple-choice' as const,
+        })),
         description: `An AI-generated quiz about ${topic}`,
         status: 'Not Started',
         shuffleAnswers: false,
@@ -76,17 +87,10 @@ export async function generateQuizAction(
   } catch (e) {
     const error = e as Error;
     console.error(error);
-    return { state: 'error', message: `An error occurred: ${error.message}` };
+    return { state: 'error', message: "An error occurred while generating the quiz. Please try again." };
   }
 }
 
-
-export async function saveGeneratedQuizAction(quiz: Omit<Quiz, 'id'>): Promise<{success: boolean, message: string, error?: boolean}> {
-    try {
-        await createQuiz(quiz);
-        return { success: true, message: "Quiz saved successfully!" };
-    } catch (error) {
-        console.error("Failed to save AI-generated quiz:", error);
-        return { success: false, message: "Failed to save the quiz to the database.", error: true };
-    }
-}
+// Saving the generated quiz now happens in the browser (createQuiz), where the
+// Firestore rules check that the user is an admin. A server action here would
+// be a public endpoint writing to the database without any user identity.

@@ -1,6 +1,7 @@
 // viewing answer functionality
 "use client";
 
+import { PageHeader } from "@/components/dashboard/page-header";
 import { useEffect, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import { getQuiz, getAllResultsForQuiz } from "@/services/quiz-service";
@@ -119,14 +120,13 @@ export default function QuizAnalyticsPage() {
   return (
     <div className="space-y-10 md:space-y-14">
       <div>
-        <Button asChild variant="outline" size="sm" className="mb-4">
+        <Button asChild variant="ghost" size="sm" className="mb-3 -ml-2 rounded-full text-muted-foreground hover:text-foreground">
           <Link href="/dashboard/quizzes">
             <ArrowLeft className="mr-2 h-4 w-4" />
             Back to All Quizzes
           </Link>
         </Button>
-        <h1 className="text-3xl font-bold font-headline">{quiz.title} - Analytics</h1>
-        <p className="text-muted-foreground">{quiz.description}</p>
+        <PageHeader icon={BarChart2} eyebrow="Analytics" title={quiz.title} description={quiz.description} />
       </div>
 
       <Card>

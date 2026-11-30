@@ -2,6 +2,13 @@
 @tailwind components;
 @tailwind utilities;
 
+/* PDF export: html2canvas measures the text baseline with this 1×1 probe image placed
+   inline next to some text. Tailwind's base style (img { display: block }) pushes it onto
+   its own line, so every exported line of text was drawn too low. */
+img[src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7"] {
+  display: inline !important;
+}
+
 body {
   font-family: 'PT Sans', sans-serif;
 }
@@ -136,4 +143,13 @@ body {
   .print\:hidden {
       display: none;
   }
+}
+
+/* premium touches: brand-coloured selection and slim scrollbars */
+::selection {
+  background: hsl(var(--accent) / 0.25);
+}
+* {
+  scrollbar-width: thin;
+  scrollbar-color: hsl(var(--muted-foreground) / 0.35) transparent;
 }

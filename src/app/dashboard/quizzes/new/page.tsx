@@ -1,19 +1,21 @@
-// FILE: src/app/dashboard/quizzes/new/page.tsx
+import { PageHeader } from "@/components/dashboard/page-header";
 import { QuizBuilderForm } from "@/components/dashboard/quiz-builder-form";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { HelpCircle } from "lucide-react";
+import { HelpCircle, PencilRuler } from "lucide-react";
 
 export default function NewQuizPage() {
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="text-3xl font-bold font-headline">Quiz Builder</h1>
-        <p className="text-muted-foreground">Manually create a new quiz with custom questions.</p>
-      </div>
+      <PageHeader
+        icon={PencilRuler}
+        eyebrow="Manage"
+        title="Quiz Builder"
+        description="Manually create a new quiz with custom questions."
+      />
 
       <div className="grid gap-8 md:grid-cols-3">
         <div className="md:col-span-2">
-          <Card>
+          <Card className="rounded-2xl border-border/70 shadow-sm">
             <CardHeader>
               <CardTitle>Create New Quiz</CardTitle>
               <CardDescription>Assign a course (Security+ / A+ / Unassigned), then add questions.</CardDescription>
@@ -24,7 +26,7 @@ export default function NewQuizPage() {
           </Card>
         </div>
         <div className="space-y-4">
-          <Card className="bg-secondary">
+          <Card className="rounded-2xl border-accent/20 bg-gradient-to-br from-accent/[0.07] to-secondary shadow-sm">
             <CardHeader>
               <CardTitle className="flex items-center gap-2"><HelpCircle className="text-accent" /> Instructions</CardTitle>
             </CardHeader>
