@@ -9,6 +9,7 @@ import { getAuth, signInWithEmailAndPassword, signOut } from "firebase/auth";
 import { doc, getDoc } from "firebase/firestore";
 import { app, db } from "@/lib/firebase";
 import { AUTH_NOTICE_KEY, DISABLED_MESSAGE } from "@/context/auth-context";
+import { markActivity } from "@/lib/session";
 import { Eye, EyeOff, Loader2 } from "lucide-react";
 
 const auth = getAuth(app);
@@ -66,6 +67,7 @@ export function LoginForm() {
     }
 
     try {
+      markActivity(); // a fresh login starts a fresh inactivity timer
       const cred = await signInWithEmailAndPassword(auth, emailClean, passwordClean);
       // Disabled accounts (single student or whole batch) are turned away here.
       const snap = await getDoc(doc(db, "users", cred.user.uid));
