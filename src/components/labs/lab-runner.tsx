@@ -120,6 +120,8 @@ export function LabRunner({ lab }: { lab: LabDefinition }) {
   const terminal = useRef<LabTerminalHandle>(null);
   const stepsPanel = useRef<HTMLElement>(null);
   const workPanel = useRef<HTMLDivElement>(null);
+  /** the animation panel: on a phone it sits above the terminal, so it is scrolled back into view after a command */
+  const stagePanel = useRef<HTMLDivElement>(null);
   const progressRef = useRef<LabProgress | null>(null);
   const batchCounter = useRef(0);
   progressRef.current = progress;
@@ -301,8 +303,8 @@ export function LabRunner({ lab }: { lab: LabDefinition }) {
               kind: "info",
               text:
                 challenge.workspace
-                  ? "Follow the steps on the left and use the controls below."
-                  : "Follow the steps on the left. Click a command, edit the highlighted word, press Enter.",
+                  ? "Follow the steps and use the controls below."
+                  : "Follow the steps. Click a command, edit the highlighted word, press Enter.",
             },
           ],
           true
@@ -377,7 +379,7 @@ export function LabRunner({ lab }: { lab: LabDefinition }) {
       if (newlyDone.length && challenge.tasks.every((t) => done.has(t.id))) {
         extra.push({
           kind: "ok",
-          text: challenge.question ? "★ All steps done — answer the question on the left to finish this part." : "🏁 Mission complete — well done!",
+          text: challenge.question ? "★ All steps done — answer the question under the steps to finish this part." : "🏁 Mission complete — well done!",
         });
       }
       appendLines(id, [...res.lines, ...extra]);
@@ -386,6 +388,12 @@ export function LabRunner({ lab }: { lab: LabDefinition }) {
       if (res.events.length) {
         setEventsBy((prev) => ({ ...prev, [id]: [...(prev[id] ?? []), ...res.events].slice(-200) }));
         setBatchBy((prev) => ({ ...prev, [id]: { id: ++batchCounter.current, events: res.events } }));
+        // phone / tablet layout: the panels are stacked, so bring the animation into view
+        // (and close the on-screen keyboard after a terminal command so it can be watched)
+        if (typeof window !== "undefined" && window.innerWidth < 1024) {
+          if (!interactive && document.activeElement instanceof HTMLElement) document.activeElement.blur();
+          requestAnimationFrame(() => stagePanel.current?.scrollIntoView({ behavior: "smooth", block: "nearest" }));
+        }
       }
       if (newlyDone.length) {
         // a part without a question (the final mission) is finished when all its steps are done
@@ -574,7 +582,7 @@ export function LabRunner({ lab }: { lab: LabDefinition }) {
       </nav>
 
       {/* ── Workspace ── */}
-      <main className="grid gap-3 p-3 lg:min-h-0 lg:flex-1 lg:grid-cols-[minmax(0,25rem)_minmax(0,1fr)]">
+      <main className="grid grid-cols-1 gap-3 p-3 lg:min-h-0 lg:flex-1 lg:grid-cols-[minmax(0,25rem)_minmax(0,1fr)]">
         {/* Left: concept + steps (scrolls on its own) */}
         <section ref={stepsPanel} className="space-y-4 rounded-lg border bg-card p-4 text-sm lg:min-h-0 lg:overflow-y-auto">
           <div>
@@ -803,7 +811,7 @@ export function LabRunner({ lab }: { lab: LabDefinition }) {
 
         {/* Right: animation + terminal (or interactive workspace) */}
         <section className="flex flex-col gap-3 lg:min-h-0">
-          <div className="h-[230px] shrink-0 rounded-lg border bg-card lg:h-[40%] lg:min-h-[200px]">
+          <div ref={stagePanel} className="h-[230px] shrink-0 scroll-mt-3 rounded-lg border bg-card lg:h-[40%] lg:min-h-[200px]">
             <LabStage
               all={eventsBy[activeId] ?? []}
               batch={batch?.events ?? []}
@@ -819,7 +827,7 @@ export function LabRunner({ lab }: { lab: LabDefinition }) {
             />
           </div>
           {Workspace ? (
-            <div ref={workPanel} className="rounded-lg border bg-card p-3 lg:min-h-0 lg:flex-1 lg:overflow-y-auto">
+            <div ref={workPanel} className="lab-ws min-w-0 rounded-lg border bg-card p-3 lg:min-h-0 lg:flex-1 lg:overflow-y-auto">
               <Workspace
                 key={`${activeId}-${resetKey}`}
                 run={handleCommand}

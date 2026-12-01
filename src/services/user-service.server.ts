@@ -1,4 +1,4 @@
-import { auth, db } from "@/lib/firebase-admin";
+import { getAdminAuth, getAdminDb } from "@/lib/firebase-admin";
 
 /**
  * Deletes a user from Firebase Authentication and their corresponding document
@@ -9,10 +9,10 @@ import { auth, db } from "@/lib/firebase-admin";
 export async function deleteStudent(uid: string): Promise<void> {
   try {
     // Delete from Firebase Authentication
-    await auth.deleteUser(uid);
+    await getAdminAuth().deleteUser(uid);
 
     // Delete from Firestore 'users' collection
-    await db.collection("users").doc(uid).delete();
+    await getAdminDb().collection("users").doc(uid).delete();
 
     // Note: This doesn't clean up subcollections like user's quiz results.
     // For production, use a Cloud Function trigger on user delete

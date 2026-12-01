@@ -14,6 +14,7 @@ import {
   SidebarFooter,
   SidebarGroup,
   SidebarGroupLabel,
+  useSidebar,
 } from "@/components/ui/sidebar";
 import { useAuth } from "@/context/auth-context";
 import { useTheme } from "next-themes";
@@ -98,6 +99,7 @@ export function SidebarNav() {
   const pathname = usePathname();
   const { role, logout, profile, user } = useAuth();
   const { setIsLoading } = useLoading();
+  const { isMobile, setOpenMobile } = useSidebar();
 
   const isAdmin = role === "admin";
   const menuItems = isAdmin ? baseAdminItems : baseStudentItems;
@@ -110,6 +112,8 @@ export function SidebarNav() {
     .join("");
 
   const handleLinkClick = (href: string) => {
+    // on a phone the menu is a slide-over panel: close it once a page is picked
+    if (isMobile) setOpenMobile(false);
     if (pathname !== href) {
       setIsLoading(true);
     }

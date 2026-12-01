@@ -145,11 +145,27 @@ body {
   }
 }
 
-/* premium touches: brand-coloured selection and slim scrollbars */
+/* premium touches: brand-coloured selection, slim scrollbars, no grey flash when tapping on phones */
+html {
+  -webkit-tap-highlight-color: transparent;
+  -webkit-text-size-adjust: 100%;
+}
 ::selection {
   background: hsl(var(--accent) / 0.25);
 }
 * {
   scrollbar-width: thin;
   scrollbar-color: hsl(var(--muted-foreground) / 0.35) transparent;
+}
+
+/* Lab control panels: a grid with no column setting for the current screen size gets one
+   column that can shrink (instead of growing to fit a long code line and widening the
+   page on a phone). Explicit grid-cols-* utilities still win: they come later in the cascade. */
+@layer components {
+  .lab-ws :where(.grid) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .lab-ws :where(.grid > *) {
+    min-width: 0;
+  }
 }

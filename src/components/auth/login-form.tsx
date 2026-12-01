@@ -3,7 +3,6 @@
 import { Label } from "@/components/ui/label";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
-import Link from "next/link";
 import { useEffect, useState, FormEvent } from "react";
 import { useRouter } from "next/navigation";
 import { getAuth, signInWithEmailAndPassword, signOut } from "firebase/auth";
@@ -121,9 +120,6 @@ export function LoginForm() {
       <div className="space-y-2">
         <div className="flex items-center justify-between">
           <Label htmlFor="password">Password</Label>
-          <Link href="/forgot-password" className="text-sm text-accent hover:underline">
-            Forgot password?
-          </Link>
         </div>
         <div className="relative">
           <Input

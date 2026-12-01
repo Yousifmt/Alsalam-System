@@ -30,7 +30,7 @@ export default function DashboardClient({ children }: PropsWithChildren) {
         <Sidebar>
           <SidebarNav />
         </Sidebar>
-        <SidebarInset className="flex flex-col">
+        <SidebarInset className="flex min-w-0 flex-col">
           <Header />
           <DashboardMainContent>{children}</DashboardMainContent>
         </SidebarInset>

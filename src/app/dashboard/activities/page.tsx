@@ -2,12 +2,14 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import { Check, Clock, ClipboardPen, Eye, ListChecks, Lock, Play, Trophy } from "lucide-react";
+import { Check, Clock, ClipboardPen, Download, Eye, ListChecks, Loader2, Lock, Play, Trophy } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { PageHeader } from "@/components/dashboard/page-header";
 import { BatchActivitiesDashboard } from "@/components/dashboard/batch-activities-dashboard";
 import { useAuth } from "@/context/auth-context";
+import { useToast } from "@/hooks/use-toast";
+import { downloadBlob } from "@/lib/labs/lab-report";
 import { ACTIVITIES, chapterRows, isCurrentActivity, lessonLabel } from "@/lib/activities";
 import { answeredCount, maxScore, questionCount } from "@/lib/activities/grading";
 import type { ActivityProgress, Answers } from "@/lib/activities/types";
@@ -20,7 +22,25 @@ type InProgress = { answered: number; total: number };
 
 export default function ActivitiesPage() {
   const { role, user } = useAuth();
+  const { toast } = useToast();
   const isAdmin = role === "admin";
+  /** which activity's model-answer PDF is being made */
+  const [pdfFor, setPdfFor] = useState<string | null>(null);
+
+  const downloadModel = async (activityId: string) => {
+    const def = ACTIVITIES.find((x) => x.id === activityId);
+    if (!def) return;
+    setPdfFor(activityId);
+    try {
+      const { modelAnswerPdf, modelAnswerFileName } = await import("@/components/activities/activity-pdf");
+      downloadBlob(await modelAnswerPdf(def), modelAnswerFileName(def));
+    } catch (e) {
+      console.error(e);
+      toast({ variant: "destructive", title: "Could not create the PDF", description: String((e as Error)?.message ?? e) });
+    } finally {
+      setPdfFor(null);
+    }
+  };
   const [mine, setMine] = useState<Record<string, ActivityProgress>>({});
   const [started, setStarted] = useState<Record<string, InProgress>>({});
   const [loading, setLoading] = useState(true);
@@ -98,7 +118,7 @@ export default function ActivitiesPage() {
               className={`group relative overflow-hidden rounded-2xl border border-border/70 bg-card text-card-foreground shadow-sm transition-all duration-200 ${a ? "hover:-translate-y-0.5 hover:border-accent/40 hover:shadow-xl hover:shadow-[hsl(230_50%_25%/0.08)]" : "opacity-70"}`}
             >
               {a && <span aria-hidden className="pointer-events-none absolute inset-y-0 left-0 w-1 bg-gradient-to-b from-accent to-amber-300 opacity-0 transition-opacity group-hover:opacity-100" />}
-              <div className="flex flex-wrap items-center gap-4 p-4">
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-3 p-4">
                 <div
                   className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl border-2 text-sm font-bold ${
                     p
@@ -113,11 +133,11 @@ export default function ActivitiesPage() {
                   {p ? <Check className="h-5 w-5" strokeWidth={3} /> : label}
                 </div>
 
-                <div className="min-w-0 flex-1">
+                <div className="min-w-0 flex-1 basis-[calc(100%-4rem)] sm:basis-0">
                   <div className="text-xs font-medium text-muted-foreground">{lessonLabel(row.lessons)}</div>
-                  <div className="truncate text-base font-semibold">{row.titles.join(" · ")}</div>
+                  <div className="line-clamp-2 text-base font-semibold leading-snug sm:truncate">{row.titles.join(" · ")}</div>
                   {a ? (
-                    <p className="truncate text-sm text-muted-foreground">
+                    <p className="line-clamp-2 text-sm text-muted-foreground sm:truncate">
                       <span className="font-medium text-foreground">{a.title.replace(/^Individual Activity:\s*/, "")}</span> — {a.summary}
                     </p>
                   ) : (
@@ -137,7 +157,7 @@ export default function ActivitiesPage() {
                 )}
 
                 {a && !isAdmin && !loading && (
-                  <div className="flex flex-col items-end gap-0.5">
+                  <div className="flex flex-col items-start gap-0.5 pl-16 sm:items-end sm:pl-0">
                     {p ? (
                       <>
                         <span className="rounded-full bg-emerald-600 px-2.5 py-0.5 text-xs font-semibold text-white">
@@ -160,14 +180,30 @@ export default function ActivitiesPage() {
                 )}
 
                 {a ? (
-                  <Button asChild size="sm" className={`rounded-xl shadow-sm ${wip && !isAdmin ? "bg-amber-500 hover:bg-amber-600" : ""}`}>
-                    <Link href={`/activity/${a.id}`}>
-                      {isAdmin || p ? <Eye className="mr-1.5 h-4 w-4" /> : <Play className="mr-1.5 h-4 w-4" />}
-                      {isAdmin ? "Model answer" : p ? "Review" : wip ? "Continue" : "Start"}
-                    </Link>
-                  </Button>
+                  <div className="ml-auto flex items-center gap-2 sm:ml-0">
+                    <Button asChild size="sm" className={`rounded-xl shadow-sm ${wip && !isAdmin ? "bg-amber-500 hover:bg-amber-600" : ""}`}>
+                      <Link href={`/activity/${a.id}`}>
+                        {isAdmin || p ? <Eye className="mr-1.5 h-4 w-4" /> : <Play className="mr-1.5 h-4 w-4" />}
+                        {isAdmin ? "Model answer" : p ? "Review" : wip ? "Continue" : "Start"}
+                      </Link>
+                    </Button>
+                    {isAdmin && (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        className="rounded-xl px-2.5"
+                        onClick={() => downloadModel(a.id)}
+                        disabled={pdfFor !== null}
+                        title="Download the model answer (PDF)"
+                        aria-label="Download the model answer as a PDF"
+                      >
+                        {pdfFor === a.id ? <Loader2 className="h-4 w-4 animate-spin" /> : <Download className="h-4 w-4" />}
+                        <span className="ml-1.5 hidden md:inline">PDF</span>
+                      </Button>
+                    )}
+                  </div>
                 ) : (
-                  <span className="flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-xs text-muted-foreground">
+                  <span className="ml-auto flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-xs text-muted-foreground sm:ml-0">
                     <Lock className="h-3.5 w-3.5" /> Coming soon
                   </span>
                 )}

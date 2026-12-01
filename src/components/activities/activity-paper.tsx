@@ -11,7 +11,7 @@ import { AnimatePresence, motion } from "framer-motion";
 import { ArrowDown, ArrowLeft, ArrowRight, Bomb, Brain, Briefcase, Bug, Building2, Check, Cpu, Crown, Database, Eye, FileText, Ghost, Keyboard, Layers, LockOpen, Radio, Route, Settings, Shield, User, Fingerprint, Gavel, Laptop, Lightbulb, MoveHorizontal, Network, Search, Server, ChevronDown, ChevronUp, Globe, KeyRound, Landmark, Lock, Mail, MessageSquare, ShieldCheck, Trophy, Usb, X } from "lucide-react";
 
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
-import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
+import { TooltipProvider } from "@/components/ui/tooltip";
 import { lessonLabel } from "@/lib/activities";
 import { KEYS, LETTERS, dialSide, marksOf, maxScore, parseMystery, questionCount, seededOrder, startOrder, type Grade, type QuestionResult } from "@/lib/activities/grading";
 import type { ActivityDefinition, Answers, Evidence, Question, Section } from "@/lib/activities/types";
@@ -35,6 +35,15 @@ const usePrint = () => useContext(PrintCtx);
 /** model answer (admin preview): every answer right, with an explanation on each */
 const ModelCtx = createContext(false);
 
+/**
+ * Open a popover by hovering with a mouse, or by tapping (touch screens) — a tooltip
+ * can't be opened with a tap, so the "i" and "!" badges use a popover.
+ */
+const hoverOpen = (setOpen: (o: boolean) => void) => ({
+  onPointerEnter: (e: React.PointerEvent) => e.pointerType === "mouse" && setOpen(true),
+  onPointerLeave: (e: React.PointerEvent) => e.pointerType === "mouse" && setOpen(false),
+});
+
 /** blue "i" next to a model answer — hover (or tap) for the explanation */
 function InfoBadge({ explain }: { explain: string }) {
   const [open, setOpen] = useState(false);
@@ -42,22 +51,22 @@ function InfoBadge({ explain }: { explain: string }) {
   const print = usePrint();
   if (!model || print) return null;
   return (
-    <Tooltip open={open} onOpenChange={setOpen}>
-      <TooltipTrigger asChild>
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger asChild>
         <button
           type="button"
-          onClick={() => setOpen((o) => !o)}
+          {...hoverOpen(setOpen)}
           className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-sky-600 font-serif text-sm font-bold italic text-white shadow ring-2 ring-sky-200 hover:bg-sky-700"
           aria-label="Why is this the answer?"
         >
           i
         </button>
-      </TooltipTrigger>
-      <TooltipContent side="left" className="max-w-xs border-sky-300 p-3 text-left text-xs leading-relaxed">
+      </PopoverTrigger>
+      <PopoverContent side="left" collisionPadding={10} className="w-auto max-w-[min(20rem,calc(100vw-2rem))] border-sky-300 p-3 text-left text-xs leading-relaxed">
         <div className="mb-1 text-[11px] font-bold uppercase tracking-wide text-sky-700">Why this is the answer</div>
         {explain}
-      </TooltipContent>
-    </Tooltip>
+      </PopoverContent>
+    </Popover>
   );
 }
 
@@ -162,11 +171,11 @@ function WhyBadge({ r, explain }: { r: QuestionResult; explain: string }) {
   const [open, setOpen] = useState(false);
   if (usePrint()) return null;
   return (
-    <Tooltip open={open} onOpenChange={setOpen}>
-      <TooltipTrigger asChild>
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger asChild>
         <motion.button
           type="button"
-          onClick={() => setOpen((o) => !o)}
+          {...hoverOpen(setOpen)}
           initial={{ scale: 0 }}
           animate={{ scale: [0, 1.35, 1] }}
           transition={{ delay: 0.25, duration: 0.4 }}
@@ -175,8 +184,8 @@ function WhyBadge({ r, explain }: { r: QuestionResult; explain: string }) {
         >
           !
         </motion.button>
-      </TooltipTrigger>
-      <TooltipContent side="left" className="max-w-xs space-y-1.5 border-amber-300 p-3 text-left text-xs leading-relaxed">
+      </PopoverTrigger>
+      <PopoverContent side="left" collisionPadding={10} className="w-auto max-w-[min(20rem,calc(100vw-2rem))] space-y-1.5 border-amber-300 p-3 text-left text-xs leading-relaxed">
         <div className="text-[11px] font-bold uppercase tracking-wide text-amber-600">Why it&apos;s wrong</div>
         <div>
           <span className="text-muted-foreground">Your answer: </span>
@@ -188,8 +197,8 @@ function WhyBadge({ r, explain }: { r: QuestionResult; explain: string }) {
         </div>
         {r.why && <div className="border-t pt-1.5">{r.why}</div>}
         <div className="border-t pt-1.5 text-muted-foreground">{explain}</div>
-      </TooltipContent>
-    </Tooltip>
+      </PopoverContent>
+    </Popover>
   );
 }
 
@@ -3676,14 +3685,14 @@ export function ActivityPaper({ def, answers, grade, revealed, locked, seed, dnd
                         <div className="mt-3 flex items-center gap-3 rounded-lg border-2 border-sky-400 bg-sky-50 px-4 py-1.5">
                           <span className="rounded-md bg-sky-600 px-2.5 py-0.5 text-sm font-black uppercase tracking-wider text-white">Model answer</span>
                           <div className="text-sm text-slate-600">
-                            The correct answer to every question{print ? "." : <> — hover the{" "}
+                            The correct answer to every question{print ? "." : <> — tap the{" "}
                             <span className="inline-flex h-4 w-4 items-center justify-center rounded-full bg-sky-600 font-serif text-[10px] font-bold italic text-white">i</span>{" "}
                             next to a mark to see why.</>}
                           </div>
                         </div>
                       ) : !allMarked ? (
                         <motion.div key="hint" exit={{ opacity: 0 }} className="mt-3 rounded-md border-l-4 border-[#f7861e] bg-slate-100 px-3 py-1.5 text-sm">
-                          <b>How it works:</b> answer all {count} questions, then press <b>Submit</b> — you have <b>one attempt</b>. After marking, hover the{" "}
+                          <b>How it works:</b> answer all {count} questions, then press <b>Submit</b> — you have <b>one attempt</b>. After marking, tap the{" "}
                           <span className="inline-flex h-4 w-4 items-center justify-center rounded-full bg-amber-500 text-[10px] font-black text-white">!</span> next to a
                           wrong answer to see why.
                         </motion.div>

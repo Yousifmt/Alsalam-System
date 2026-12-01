@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useEffect, useMemo, useState, Fragment } from "react";
+import Link from "next/link";
 import {
   getStudents,
   type Student,
@@ -54,8 +55,10 @@ import {
   UserCheck,
   Lock,
   LockOpen,
+  UserPlus,
 } from "lucide-react";
 import { useAuth } from "@/context/auth-context";
+import { authFetch } from "@/lib/client-auth";
 
 type StudentRow = Student & {
   classId?: string | null;
@@ -425,7 +428,10 @@ export function StudentList() {
     const { uid, name } = pendingDelete;
     setDeletingUid(uid);
     try {
-      await deleteStudent(uid);
+      // removes the login too; if the server has no admin key yet, fall back to removing the profile only
+      const res = await authFetch(`/api/admin/students/${uid}`, { method: "DELETE" });
+      if (res.status === 503) await deleteStudent(uid);
+      else if (!res.ok) throw new Error("delete failed");
       setStudents((prev) => prev.filter((s) => s.uid !== uid));
       toast({ title: "Deleted", description: `${name} has been removed.` });
       setPendingDelete(null);
@@ -553,13 +559,21 @@ export function StudentList() {
 
               <div className="md:ml-auto" />
 
-              <Button
-                onClick={() => setManageOpen(true)}
-                className="bg-[rgba(32,43,96,1)] text-white hover:bg-[rgba(28,38,86,1)] focus-visible:ring-[rgba(32,43,96,1)]"
-              >
-                <Plus className="h-4 w-4 mr-2" />
-                Manage classes
-              </Button>
+              <div className="flex flex-wrap gap-2">
+                <Button asChild className="rounded-xl bg-accent text-accent-foreground shadow-md shadow-accent/25 hover:bg-accent/90">
+                  <Link href="/dashboard/students/add">
+                    <UserPlus className="h-4 w-4 mr-2" />
+                    Add students
+                  </Link>
+                </Button>
+                <Button
+                  onClick={() => setManageOpen(true)}
+                  className="bg-[rgba(32,43,96,1)] text-white hover:bg-[rgba(28,38,86,1)] focus-visible:ring-[rgba(32,43,96,1)]"
+                >
+                  <Plus className="h-4 w-4 mr-2" />
+                  Manage classes
+                </Button>
+              </div>
             </div>
 
             <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">

@@ -151,7 +151,7 @@ export default function LabsPage() {
               className="group relative overflow-hidden rounded-2xl border border-border/70 bg-card text-card-foreground shadow-sm transition-all duration-200 hover:-translate-y-0.5 hover:border-accent/40 hover:shadow-xl hover:shadow-[hsl(230_50%_25%/0.08)]"
             >
               <span aria-hidden className="pointer-events-none absolute inset-y-0 left-0 w-1 bg-gradient-to-b from-accent to-amber-300 opacity-0 transition-opacity group-hover:opacity-100" />
-              <div className="flex flex-wrap items-center gap-4 p-4">
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-3 p-4">
                 {/* number */}
                 <div className={`relative flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl border-2 text-base font-bold ${ui.ring}`}>
                   {status === "done" ? <Check className="h-5 w-5" strokeWidth={3} /> : i + 1}
@@ -163,17 +163,17 @@ export default function LabsPage() {
                 </div>
 
                 {/* title */}
-                <div className="min-w-0 flex-1">
+                <div className="min-w-0 flex-1 basis-[calc(100%-4rem)] sm:basis-0">
                   <div className="text-xs font-medium text-muted-foreground">
                     Lab {i + 1} · {lessonNo(lab)}
                   </div>
-                  <div className="truncate text-base font-semibold">{lab.title}</div>
-                  <p className="truncate text-sm text-muted-foreground">{SUMMARY[lab.id] ?? lab.description}</p>
+                  <div className="line-clamp-2 text-base font-semibold leading-snug sm:truncate">{lab.title}</div>
+                  <p className="line-clamp-2 text-sm text-muted-foreground sm:truncate">{SUMMARY[lab.id] ?? lab.description}</p>
                 </div>
 
                 {/* status */}
                 {!isAdmin && !loading && (
-                  <div className="flex flex-col items-end gap-1">
+                  <div className="flex flex-col items-start gap-1 pl-16 sm:items-end sm:pl-0">
                     <span className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${ui.pill}`}>
                       {status === "progress" ? `${ui.label} · ${pctOf(done, total)}%` : ui.label}
                     </span>
@@ -186,7 +186,7 @@ export default function LabsPage() {
                 )}
 
                 {/* actions */}
-                <div className="flex items-center gap-2">
+                <div className="ml-auto flex items-center gap-2 sm:ml-0">
                   <Button asChild size="sm" className="rounded-xl shadow-sm">
                     <Link href={`/lab/${lab.id}`}>
                       <Play className="mr-1.5 h-4 w-4" />

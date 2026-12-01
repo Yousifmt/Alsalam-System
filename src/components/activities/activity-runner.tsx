@@ -8,7 +8,7 @@
  * top to bottom, and the view zooms back in.
  * ========================================================= */
 
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { motion } from "framer-motion";
@@ -45,6 +45,8 @@ const MIN_Z = 0.3;
 const MAX_Z = 1.75;
 const STEP_MS = 230; // marking: time between two questions
 const MARGIN = 40; // space around the sheets inside the viewer
+const MARGIN_PHONE = 12; // …and on a narrow (phone) screen
+const marginFor = (w: number) => (w < 640 ? MARGIN_PHONE : MARGIN);
 
 type Layout = "row" | "column";
 const clampZ = (z: number) => Math.min(MAX_Z, Math.max(MIN_Z, Math.round(z * 100) / 100));
@@ -93,8 +95,17 @@ export function ActivityRunner({ def }: { def: ActivityDefinition }) {
   const [zoom, setZoom] = useState(1);
   const [layout, setLayout] = useState<Layout>("column");
   const scrollRef = useRef<HTMLDivElement>(null);
+  /** the box holding the scaled sheets (for pinch-zoom anchoring) */
+  const paperRef = useRef<HTMLDivElement>(null);
+  /** a two-finger pinch is in progress: no zoom animation, keep the pinch point still */
+  const [pinching, setPinching] = useState(false);
+  const pinchAnchor = useRef<{ px: number; py: number; mx: number; my: number } | null>(null);
+  /** show "pinch to zoom" once on touch screens */
+  const [touchHint, setTouchHint] = useState(false);
   const viewBefore = useRef<{ zoom: number; layout: Layout }>({ zoom: 1, layout: "column" });
   const userZoomed = useRef(false);
+  const zoomRef = useRef(zoom);
+  zoomRef.current = zoom;
 
   const total = questionCount(def); // questions to answer (marks can be more)
   const answered = answeredCount(def, answers);
@@ -239,7 +250,9 @@ export function ActivityRunner({ def }: { def: ActivityDefinition }) {
 
   const viewport = () => {
     const el = scrollRef.current;
-    return { w: (el?.clientWidth ?? SHEET_W + MARGIN) - MARGIN, h: (el?.clientHeight ?? SHEET_H + MARGIN) - MARGIN };
+    const w = el?.clientWidth ?? SHEET_W + MARGIN;
+    const m = marginFor(w);
+    return { w: w - m, h: (el?.clientHeight ?? SHEET_H + m) - m };
   };
 
   /** one sheet wide, sheets one under another */
@@ -285,6 +298,73 @@ export function ActivityRunner({ def }: { def: ActivityDefinition }) {
     el.addEventListener("wheel", onWheel, { passive: false });
     return () => el.removeEventListener("wheel", onWheel);
   }, [zoomBy]);
+
+  // two-finger pinch zooms the paper (phones and tablets); the point under the fingers stays put
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (!el || marking) return;
+    let start: { d: number; z: number } | null = null;
+    const mid = (t: TouchList) => ({ x: (t[0].clientX + t[1].clientX) / 2, y: (t[0].clientY + t[1].clientY) / 2 });
+    const dist = (t: TouchList) => Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY);
+    const onStart = (e: TouchEvent) => {
+      if (e.touches.length !== 2 || !paperRef.current) return;
+      const z = zoomRef.current;
+      const m = mid(e.touches);
+      const r = paperRef.current.getBoundingClientRect();
+      start = { d: dist(e.touches) || 1, z };
+      pinchAnchor.current = { px: (m.x - r.left) / z, py: (m.y - r.top) / z, mx: m.x, my: m.y };
+      setPinching(true);
+    };
+    const onMove = (e: TouchEvent) => {
+      if (!start || e.touches.length !== 2) return;
+      e.preventDefault();
+      const m = mid(e.touches);
+      if (pinchAnchor.current) pinchAnchor.current = { ...pinchAnchor.current, mx: m.x, my: m.y };
+      userZoomed.current = true;
+      setZoom(clampZ((start.z * dist(e.touches)) / start.d));
+    };
+    const onEnd = (e: TouchEvent) => {
+      if (!start || e.touches.length >= 2) return;
+      start = null;
+      pinchAnchor.current = null;
+      setPinching(false);
+    };
+    el.addEventListener("touchstart", onStart, { passive: true });
+    el.addEventListener("touchmove", onMove, { passive: false });
+    el.addEventListener("touchend", onEnd);
+    el.addEventListener("touchcancel", onEnd);
+    return () => {
+      el.removeEventListener("touchstart", onStart);
+      el.removeEventListener("touchmove", onMove);
+      el.removeEventListener("touchend", onEnd);
+      el.removeEventListener("touchcancel", onEnd);
+    };
+  }, [marking, loading]);
+
+  // after each pinch step, scroll so the pinched point is back under the fingers
+  useLayoutEffect(() => {
+    const a = pinchAnchor.current;
+    const el = scrollRef.current;
+    if (!a || !el || !paperRef.current) return;
+    const r = paperRef.current.getBoundingClientRect();
+    el.scrollLeft += r.left + a.px * zoom - a.mx;
+    el.scrollTop += r.top + a.py * zoom - a.my;
+  }, [zoom]);
+
+  // touch screens: a short "pinch to zoom" hint, once per visit
+  useEffect(() => {
+    if (loading || typeof window === "undefined") return;
+    if (!window.matchMedia("(pointer: coarse)").matches) return;
+    try {
+      if (sessionStorage.getItem("activity-pinch-hint")) return;
+      sessionStorage.setItem("activity-pinch-hint", "1");
+    } catch {
+      /* ignore */
+    }
+    setTouchHint(true);
+    const t = setTimeout(() => setTouchHint(false), 3500);
+    return () => clearTimeout(t);
+  }, [loading]);
 
   const showWhole = () => {
     const w = fitWhole();
@@ -395,7 +475,7 @@ export function ActivityRunner({ def }: { def: ActivityDefinition }) {
   const pct = grade ? Math.round((grade.score / grade.max) * 100) : 0;
   const left = total - answered;
   const canSubmit = !loading && !locked && left === 0;
-  const zoomAnim = marking ? "0.8s cubic-bezier(.4,0,.2,1)" : "0.25s ease-out";
+  const zoomAnim = pinching ? "0s" : marking ? "0.8s cubic-bezier(.4,0,.2,1)" : "0.25s ease-out";
 
   const endSlot = (
     <div className="mt-6 flex flex-col items-center gap-1.5">
@@ -418,28 +498,28 @@ export function ActivityRunner({ def }: { def: ActivityDefinition }) {
     <>
       <div className="flex h-dvh flex-col bg-muted/30">
         {/* ── top bar ── */}
-        <header className="flex shrink-0 flex-wrap items-center gap-x-4 gap-y-2 border-b bg-background px-4 py-2">
-          <Button asChild variant="ghost" size="sm" className="-ml-2">
+        <header className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-2 border-b bg-background px-3 py-2 sm:gap-x-4 sm:px-4">
+          <Button asChild variant="ghost" size="sm" className="-ml-2 px-2 sm:px-3" aria-label="Back to activities">
             <Link href="/dashboard/activities">
-              <ArrowLeft className="mr-1 h-4 w-4" /> Activities
+              <ArrowLeft className="h-4 w-4 sm:mr-1" /> <span className="hidden sm:inline">Activities</span>
             </Link>
           </Button>
-          <div className="min-w-0">
-            <h1 className="truncate font-headline text-lg font-bold leading-tight">{def.title.replace(/^Individual Activity:\s*/, "")}</h1>
+          <div className="min-w-0 flex-1 basis-[calc(100%-3.5rem)] sm:flex-none sm:basis-auto">
+            <h1 className="truncate font-headline text-base font-bold leading-tight sm:text-lg">{def.title.replace(/^Individual Activity:\s*/, "")}</h1>
             <p className="truncate text-xs text-muted-foreground">
               {lessonLabel(def.lessons)} · {def.durationMin} min · {def.mode}
             </p>
           </div>
 
-          <div className="min-w-[10rem] flex-1">
+          <div className="min-w-[7.5rem] flex-1">
             {isAdmin ? (
               <div className="flex items-center gap-2 text-xs text-muted-foreground">
                 <span className="rounded-full bg-sky-600 px-2.5 py-0.5 font-semibold text-white">Model answer</span>
-                Hover the <b className="font-serif italic text-sky-600">i</b> next to a mark to see why
+                Tap the <b className="font-serif italic text-sky-600">i</b> next to a mark to see why
               </div>
             ) : !grade && !marking ? (
               <div className="max-w-xs">
-                <div className="flex justify-between gap-2 text-xs text-muted-foreground">
+                <div className="flex justify-between gap-2 whitespace-nowrap text-xs text-muted-foreground">
                   <span>
                     Answered <b className="text-foreground">{answered}</b> / {total}
                   </span>
@@ -475,7 +555,7 @@ export function ActivityRunner({ def }: { def: ActivityDefinition }) {
                 <span className={`rounded-full px-2.5 py-0.5 font-semibold text-white ${pct >= 50 ? "bg-emerald-600" : "bg-red-600"}`}>
                   {grade.score}/{grade.max} · {pct}%
                 </span>
-                Submitted — hover the ! marks to see why
+                Submitted — tap the ! marks to see why
                 {saving && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
               </div>
             )}
@@ -495,7 +575,7 @@ export function ActivityRunner({ def }: { def: ActivityDefinition }) {
               }}
               disabled={marking}
               title="Fit to width"
-              className="w-12 text-center text-xs font-semibold tabular-nums hover:text-primary"
+              className="w-11 text-center text-xs font-semibold tabular-nums hover:text-primary sm:w-12"
             >
               {Math.round(zoom * 100)}%
             </button>
@@ -505,7 +585,7 @@ export function ActivityRunner({ def }: { def: ActivityDefinition }) {
             <Button
               variant="ghost"
               size="icon"
-              className="h-8 w-8 border-l"
+              className="hidden h-8 w-8 border-l sm:inline-flex"
               onClick={() => {
                 userZoomed.current = true;
                 showWhole();
@@ -519,13 +599,13 @@ export function ActivityRunner({ def }: { def: ActivityDefinition }) {
           </div>
 
           {isAdmin ? (
-            <Button size="sm" variant="outline" onClick={downloadModel} disabled={pdfBusy || loading}>
-              {pdfBusy ? <Loader2 className="mr-1.5 h-4 w-4 animate-spin" /> : <Download className="mr-1.5 h-4 w-4" />}
-              Model answer (PDF)
+            <Button size="sm" variant="outline" onClick={downloadModel} disabled={pdfBusy || loading} aria-label="Model answer (PDF)">
+              {pdfBusy ? <Loader2 className="h-4 w-4 animate-spin sm:mr-1.5" /> : <Download className="h-4 w-4 sm:mr-1.5" />}
+              <span className="hidden sm:inline">Model answer (PDF)</span>
             </Button>
           ) : !grade && !marking ? (
-            <Button size="sm" onClick={() => setConfirm(true)} disabled={!canSubmit} title={left ? `Answer all questions first (${left} left)` : undefined}>
-              <Send className="mr-1.5 h-4 w-4" /> Submit
+            <Button size="sm" className="px-2.5 sm:px-3" onClick={() => setConfirm(true)} disabled={!canSubmit} title={left ? `Answer all questions first (${left} left)` : undefined} aria-label="Submit">
+              <Send className="h-4 w-4 sm:mr-1.5" /> <span className="hidden sm:inline">Submit</span>
             </Button>
           ) : null}
         </header>
@@ -538,14 +618,15 @@ export function ActivityRunner({ def }: { def: ActivityDefinition }) {
             const room = el.scrollHeight - el.clientHeight;
             scrollFrac.current = room > 0 ? el.scrollTop / room : 0; // remembered with the draft
           }}
-          className="min-h-0 flex-1 overflow-auto bg-slate-200/70 dark:bg-slate-900"
+          className="relative min-h-0 flex-1 overflow-auto overscroll-contain bg-slate-200/70 dark:bg-slate-900"
+          style={{ touchAction: "pan-x pan-y" }}
         >
           {loading ? (
             <div className="flex h-full items-center justify-center">
               <Loader2 className="h-7 w-7 animate-spin text-muted-foreground" />
             </div>
           ) : (
-            <div className="relative mx-auto my-5" style={{ width: stack.w * zoom, height: stack.h * zoom, transition: `width ${zoomAnim}, height ${zoomAnim}` }}>
+            <div ref={paperRef} className="relative mx-auto my-3 sm:my-5" style={{ width: stack.w * zoom, height: stack.h * zoom, transition: `width ${zoomAnim}, height ${zoomAnim}` }}>
               <div className="absolute left-0 top-0 origin-top-left" style={{ width: stack.w, transform: `scale(${zoom})`, transition: `transform ${zoomAnim}` }}>
                 <ActivityPaper
                   def={def}
@@ -564,6 +645,17 @@ export function ActivityRunner({ def }: { def: ActivityDefinition }) {
             </div>
           )}
         </div>
+        {touchHint && (
+          <div className="pointer-events-none fixed inset-x-0 bottom-6 z-40 flex justify-center">
+            <motion.div
+              initial={{ opacity: 0, y: 12 }}
+              animate={{ opacity: 1, y: 0 }}
+              className="rounded-full bg-[#16164f]/90 px-4 py-2 text-xs font-semibold text-white shadow-lg backdrop-blur"
+            >
+              Pinch with two fingers to zoom the paper
+            </motion.div>
+          </div>
+        )}
       </div>
 
       <AlertDialog open={confirm} onOpenChange={setConfirm}>

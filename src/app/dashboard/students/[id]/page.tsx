@@ -22,6 +22,7 @@ import {
   Clock3,
 } from "lucide-react";
 import { StudentStats } from "@/components/dashboard/student-stats";
+import { StudentAccountCard } from "@/components/dashboard/student-account-card";
 import {
   Card,
   CardContent,
@@ -549,6 +550,15 @@ export default function StudentDetailPage() {
               )}
             </CardContent>
           </Card>
+        </div>
+
+        <div className="w-full sm:w-[22rem]">
+          <StudentAccountCard
+            uid={student.uid}
+            name={student.name}
+            email={student.email}
+            onEmailChanged={(email) => setStudent((s) => (s ? { ...s, email } : s))}
+          />
         </div>
       </div>
 

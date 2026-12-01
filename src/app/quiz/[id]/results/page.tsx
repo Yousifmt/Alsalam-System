@@ -590,18 +590,18 @@ export default function ResultsPage() {
   const minOverride = 0;
 
   return (
-    <div className="min-h-screen bg-secondary p-4 md:p-8">
+    <div className="min-h-screen bg-secondary p-2 sm:p-4 md:p-8">
       <div className="max-w-4xl mx-auto">
         <Card className="shadow-2xl">
           <CardHeader className="text-center border-b">
             <p className="text-sm text-muted-foreground">Results for</p>
-            <CardTitle className="text-3xl font-bold font-headline">
+            <CardTitle className="text-2xl font-bold font-headline sm:text-3xl">
               {title}
             </CardTitle>
             <CardDescription>Great job on completing the quiz!</CardDescription>
           </CardHeader>
 
-          <CardContent className="space-y-8 pt-6">
+          <CardContent className="space-y-8 px-3 pt-6 sm:px-6">
             {fromPractice && (
               <Alert
                 variant="default"
@@ -618,7 +618,7 @@ export default function ResultsPage() {
               </Alert>
             )}
 
-            <div className="p-8 bg-background rounded-2xl border shadow-sm">
+            <div className="p-4 bg-background rounded-2xl border shadow-sm sm:p-8">
               <div className="mx-auto max-w-[520px] text-center">
                 <div className="relative mx-auto w-[380px] max-w-full">
                   <GradeGauge

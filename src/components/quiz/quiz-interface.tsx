@@ -492,7 +492,7 @@ export function QuizInterface({
                 key={idx}
                 htmlFor={`option-${idx}`}
                 className={cn(
-                  "flex items-center gap-4 rounded-lg border p-4 cursor-pointer hover:bg-secondary has-[[data-state=checked]]:bg-primary has-[[data-state=checked]]:text-primary-foreground has-[[data-state=checked]]:border-primary transition-colors",
+                  "flex items-center gap-3 rounded-lg border p-3.5 cursor-pointer hover:bg-secondary sm:gap-4 sm:p-4 has-[[data-state=checked]]:bg-primary has-[[data-state=checked]]:text-primary-foreground has-[[data-state=checked]]:border-primary transition-colors",
                   getOptionClass(option)
                 )}
               >
@@ -500,12 +500,13 @@ export function QuizInterface({
                   value={option}
                   id={`option-${idx}`}
                   disabled={inputsDisabled}
+                  className="shrink-0"
                 />
                 {isGraded && (
                   orig.answer === option ? (
-                    <CheckCircle className="h-5 w-5 text-green-600" />
+                    <CheckCircle className="h-5 w-5 shrink-0 text-green-600" />
                   ) : ua === option ? (
-                    <XCircle className="h-5 w-5 text-red-600" />
+                    <XCircle className="h-5 w-5 shrink-0 text-red-600" />
                   ) : (
                     <div className="h-5 w-5" />
                   )
@@ -528,11 +529,12 @@ export function QuizInterface({
                   key={idx}
                   htmlFor={`option-${idx}`}
                   className={cn(
-                    "flex items-center gap-4 rounded-lg border p-4 cursor-pointer hover:bg-secondary has-[[data-state=checked]]:bg-primary has-[[data-state=checked]]:text-primary-foreground has-[[data-state=checked]]:border-primary transition-colors",
+                    "flex items-center gap-3 rounded-lg border p-3.5 cursor-pointer hover:bg-secondary sm:gap-4 sm:p-4 has-[[data-state=checked]]:bg-primary has-[[data-state=checked]]:text-primary-foreground has-[[data-state=checked]]:border-primary transition-colors",
                     getOptionClass(option, true)
                   )}
                 >
                   <Checkbox
+                    className="shrink-0"
                     id={`option-${idx}`}
                     onCheckedChange={() => handleAnswerSelect(option)}
                     checked={checked}
@@ -540,9 +542,9 @@ export function QuizInterface({
                   />
                   {isGraded && (
                     (orig.answer as string[]).includes(option) ? (
-                      <CheckCircle className="h-5 w-5 text-green-600" />
+                      <CheckCircle className="h-5 w-5 shrink-0 text-green-600" />
                     ) : checked ? (
-                      <XCircle className="h-5 w-5 text-red-600" />
+                      <XCircle className="h-5 w-5 shrink-0 text-red-600" />
                     ) : (
                       <div className="h-5 w-5" />
                     )
@@ -573,7 +575,7 @@ export function QuizInterface({
 
   return (
     <Card className="w-full max-w-3xl shadow-2xl">
-      <CardHeader>
+      <CardHeader className="p-4 sm:p-6">
         {/* Single-line navigator (more vertical space + auto-select/scroll) */}
         <div ref={navWrapRef} className="mb-3 -mt-1 overflow-x-auto">
           <div className="inline-flex items-center gap-2 whitespace-nowrap py-3 px-1">
@@ -705,7 +707,7 @@ export function QuizInterface({
           </div>
         )}
 
-        <CardTitle className="pt-2 text-2xl font-headline whitespace-pre-wrap break-words">
+        <CardTitle className="pt-2 text-xl font-headline leading-snug whitespace-pre-wrap break-words sm:text-2xl">
           {currentQuestion.question}
         </CardTitle>
 
@@ -722,10 +724,11 @@ export function QuizInterface({
         )}
       </CardHeader>
 
-      <CardContent>{renderAnswerOptions()}</CardContent>
+      <CardContent className="px-4 sm:px-6">{renderAnswerOptions()}</CardContent>
 
       {/* Footer: نفس الترتيب، بس أضفنا زر الحفظ في النص في normal mode */}
-      <CardFooter className="flex justify-between items-center">
+      {/* on a phone the buttons stay pinned to the bottom of the screen while a long question scrolls */}
+      <CardFooter className="sticky bottom-0 z-10 flex flex-wrap items-center justify-between gap-2 rounded-b-lg border-t bg-card/95 p-3 backdrop-blur sm:static sm:border-t-0 sm:bg-transparent sm:p-6 sm:pt-0 sm:backdrop-blur-none">
         <div className="flex gap-2">
           <Button
             variant="outline"

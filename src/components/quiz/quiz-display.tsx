@@ -369,23 +369,23 @@ export function QuizDisplay({ quiz: initialQuiz, isPractice }: { quiz: Quiz; isP
         `}</style>
       )}
 
-      <header className="sticky top-0 z-10 flex h-20 flex-col justify-center border-b bg-background px-4 md:px-6">
-        <div className="flex items-center justify-between">
-          <h1 className="font-bold font-headline text-primary text-lg md:text-xl">{quiz.title}</h1>
-          <div className="flex items-center gap-4">
+      <header className="sticky top-0 z-10 flex min-h-16 flex-col justify-center border-b bg-background/95 px-3 py-2 backdrop-blur sm:min-h-20 md:px-6">
+        <div className="flex items-center justify-between gap-2 sm:gap-4">
+          <h1 className="min-w-0 truncate font-bold font-headline text-primary text-base sm:text-lg md:text-xl">{quiz.title}</h1>
+          <div className="flex shrink-0 items-center gap-2 sm:gap-4">
             {isPractice && (
-              <Badge variant="outline" className="border-blue-500 text-blue-500">
-                <Beaker className="mr-2 h-4 w-4" />
-                Practice Mode
+              <Badge variant="outline" className="border-blue-500 px-2 text-blue-500" title="Practice Mode">
+                <Beaker className="h-4 w-4 sm:mr-2" />
+                <span className="hidden sm:inline">Practice Mode</span>
               </Badge>
             )}
             {timeLeft !== null && (
-              <div className="flex items-center gap-2 rounded-md bg-accent px-3 py-1.5 text-sm font-medium text-accent-foreground">
+              <div className="flex items-center gap-1.5 rounded-md bg-accent px-2.5 py-1.5 text-sm font-medium tabular-nums text-accent-foreground sm:gap-2 sm:px-3">
                 <Clock className="h-4 w-4" />
                 <span>{formatTime(timeLeft)}</span>
               </div>
             )}
-            <Button asChild variant="outline">
+            <Button asChild variant="outline" size="sm" className="sm:h-10 sm:px-4">
               <Link
                 href="/dashboard"
                 onClick={async (e) => {
@@ -409,7 +409,7 @@ export function QuizDisplay({ quiz: initialQuiz, isPractice }: { quiz: Quiz; isP
         )}
       </header>
 
-      <main className={cn("flex flex-1 items-center justify-center p-4", antiCheatLive && isTimedLock && "pointer-events-none blur-sm")}>
+      <main className={cn("flex flex-1 items-start justify-center p-2 sm:items-center sm:p-4", antiCheatLive && isTimedLock && "pointer-events-none blur-sm")}>
         <QuizInterface
           quizData={quiz}
           isPractice={isPractice}

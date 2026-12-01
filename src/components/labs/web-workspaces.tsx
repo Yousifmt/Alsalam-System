@@ -120,7 +120,8 @@ const QueryLegend = () => (
 /** Live preview: where each byte of the input lands on the stack. */
 function StackPreview({ cells }: { cells: string[] }) {
   return (
-    <div>
+    // a phone is narrower than the stack: let it scroll sideways instead of stretching the page
+    <div className="overflow-x-auto pb-1">
       <div className="flex gap-0.5">
         {Array.from({ length: BOF_CELLS }, (_, i) => {
           const region = i < BOF.buffer ? "buf" : i < BOF.buffer + BOF.saved ? "saved" : "ret";

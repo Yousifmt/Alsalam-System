@@ -42,11 +42,8 @@ service cloud.firestore {
       allow get: if isSelf(uid) || isAdmin();
       allow list: if isAdmin();
 
-      // Sign-up: a new user creates their own profile, always as a student.
-      allow create: if isAdmin()
-        || (isSelf(uid)
-            && request.resource.data.get('role', '') == 'student'
-            && !request.resource.data.keys().hasAny(['disabled', 'disabledAt', 'disabledBy', 'disabledReason', 'classId', 'className']));
+      // Accounts are created by the center (admin), never by the student.
+      allow create: if isAdmin();
 
       // Students may edit their own profile (e.g. course choice) but not admin-only fields.
       allow update: if isAdmin()

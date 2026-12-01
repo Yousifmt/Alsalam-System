@@ -1,7 +1,7 @@
 // Al-Salam system\src\components\dashboard\batch-grades-dashboard.tsx
 "use client";
 
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { db } from "@/lib/firebase";
 import {
@@ -9,6 +9,7 @@ import {
   getDocs,
   doc,
   getDoc,
+  onSnapshot,
   query as fsQuery,
   where,
 } from "firebase/firestore";
@@ -64,16 +65,12 @@ export function BatchGradesDashboard() {
     status: "Taken" | "Not Attempted";
   };
 
+  type Person = { uid: string; name: string; email: string };
+
   const [classes, setClasses] = useState<ClassItem[]>([]);
   const [classId, setClassId] = useState<string>("");
 
   const [hours, setHours] = useState<number>(6);
-
-  const [quizId, setQuizId] = useState<string | null>(null);
-  const [quizTitle, setQuizTitle] = useState<string>("");
-
-  const [loading, setLoading] = useState(false);
-  const [roster, setRoster] = useState<Row[]>([]);
 
   // "latest" = most recent quiz in the last N hours; "history" = every exam of the batch
   const [tab, setTab] = useState<"latest" | "history">("latest");
@@ -96,14 +93,29 @@ export function BatchGradesDashboard() {
     high: number | null;
     low: number | null;
   };
-  const [historyRows, setHistoryRows] = useState<HistoryRow[]>([]);
-  const [historyStudents, setHistoryStudents] = useState(0);
-  const [historyLoading, setHistoryLoading] = useState(false);
-  const [historyLoadedFor, setHistoryLoadedFor] = useState<string | null>(null);
-  const historyReq = useRef(0);
   const [expandedQuiz, setExpandedQuiz] = useState<string | null>(null);
 
-  const cutoffMs = useMemo(() => Date.now() - hours * 3600 * 1000, [hours]);
+  /**
+   * Live data: the batch's students are read once, then every student's quiz results are
+   * WATCHED, so a score shows up the moment a student submits (no refresh needed).
+   */
+  const [people, setPeople] = useState<Person[]>([]);
+  const [titles, setTitles] = useState<Record<string, string>>({});
+  const [docs, setDocs] = useState<Record<string, Record<string, QuizResult[]>>>({});
+  const [ready, setReady] = useState(0); // students whose first snapshot has arrived
+  const [rosterLoading, setRosterLoading] = useState(false);
+  const [slow, setSlow] = useState(false);
+  const [lastEventAt, setLastEventAt] = useState<number | null>(null);
+  const [now, setNow] = useState(() => Date.now());
+
+  const loading = (rosterLoading || ready < people.length) && !slow;
+  const cutoffMs = now - hours * 3600 * 1000;
+
+  // moves the "last N hours" window forward as time passes (no reads)
+  useEffect(() => {
+    const t = setInterval(() => setNow(Date.now()), 60_000);
+    return () => clearInterval(t);
+  }, []);
 
   // ---------- Data helpers ----------
   const fetchClasses = async () => {
@@ -118,23 +130,6 @@ export function BatchGradesDashboard() {
 
     setClasses(list);
     if (!classId && list.length) setClassId(list[0].id);
-  };
-
-  const fetchRoster = async (cid: string) => {
-    const q = fsQuery(collection(db, "users"), where("classId", "==", cid));
-    const snap = await getDocs(q);
-    const students: Row[] = snap.docs.map((d) => {
-      const data = d.data() as any;
-      return {
-        uid: d.id,
-        name: data.name ?? "",
-        email: data.email ?? "",
-        attempts: 0,
-        status: "Not Attempted",
-      } as Row;
-    });
-    setRoster(students);
-    return students;
   };
 
   const readLatestFromResults = (
@@ -155,109 +150,25 @@ export function BatchGradesDashboard() {
     return { when, percent };
   };
 
-  const detectMostRecentQuizInWindow = async (students: Row[]) => {
-    type Seen = { latestWhen: number; quizId: string };
-    const seenByQuiz = new Map<string, number>();
-
-    await Promise.all(
-      students.map(async (s) => {
-        const subSnap = await getDocs(collection(db, `users/${s.uid}/quizzes`));
-        subSnap.forEach((qd) => {
-          const data = qd.data() as { results?: QuizResult[] };
-          const { when } = readLatestFromResults(data?.results);
-          if (when && when >= cutoffMs) {
-            const prev = seenByQuiz.get(qd.id) ?? 0;
-            if (when > prev) seenByQuiz.set(qd.id, when);
-          }
-        });
-      })
-    );
-
-    if (seenByQuiz.size === 0)
-      return { id: null as string | null, title: "" };
-
-    let best: Seen = { latestWhen: -1, quizId: "" };
-    for (const [id, when] of seenByQuiz) {
-      if (when > best.latestWhen) best = { quizId: id, latestWhen: when };
-    }
-
-    const qRef = doc(db, "quizzes", best.quizId);
-    const qSnap = await getDoc(qRef);
-    const title = qSnap.exists()
-      ? String((qSnap.data() as any)?.title ?? best.quizId)
-      : best.quizId;
-
-    return { id: best.quizId, title };
-  };
-
-  const buildRowsForQuiz = async (students: Row[], qid: string) => {
-    const rows: Row[] = [];
-    let sum = 0;
-    let scored = 0;
-
-    await Promise.all(
-      students.map(async (s) => {
-        const snap = await getDoc(doc(db, `users/${s.uid}/quizzes/${qid}`));
-        if (!snap.exists()) {
-          rows.push({ ...s, status: "Not Attempted", attempts: 0 });
-          return;
-        }
-        const data = snap.data() as { results?: QuizResult[] };
-        const results = Array.isArray(data?.results) ? data.results : [];
-        const { when, percent } = readLatestFromResults(results);
-        const row: Row = {
-          ...s,
-          attempts: results.length, // not shown, retained
-          lastAttemptAt: when,
-          scorePercent: percent,
-          status: results.length > 0 ? "Taken" : "Not Attempted",
-        };
-        rows.push(row);
-        if (typeof percent === "number") {
-          sum += percent;
-          scored += 1;
-        }
-      })
-    );
-
-    rows.sort((a, b) => {
-      const sa = a.status === "Taken" ? 0 : 1;
-      const sb = b.status === "Taken" ? 0 : 1;
-      if (sa !== sb) return sa - sb;
-      return (b.scorePercent ?? -1) - (a.scorePercent ?? -1);
-    });
-
-    const attemptedCount = rows.filter((r) => r.status === "Taken").length;
-    const notAttemptedCount = rows.length - attemptedCount;
-    const avg = scored ? Math.round(sum / scored) : null;
-
-    return { rows, attemptedCount, notAttemptedCount, avg };
-  };
-
+  /** Reads the batch's students and the quiz titles again (the watching restarts for the new list). */
   const load = async () => {
     if (!classId) return;
-    setLoading(true);
+    setRosterLoading(true);
+    setSlow(false);
     try {
-      const students = await fetchRoster(classId);
-      if (students.length === 0) {
-        setQuizId(null);
-        setQuizTitle("");
-        setRoster([]);
-        return;
-      }
-      const detected = await detectMostRecentQuizInWindow(students);
-      setQuizId(detected.id);
-      setQuizTitle(detected.title);
-
-      if (!detected.id) {
-        setRoster(
-          students.map((s) => ({ ...s, attempts: 0, status: "Not Attempted" }))
-        );
-        return;
-      }
-
-      const { rows } = await buildRowsForQuiz(students, detected.id);
-      setRoster(rows);
+      const [rosterSnap, quizzesSnap] = await Promise.all([
+        getDocs(fsQuery(collection(db, "users"), where("classId", "==", classId))),
+        getDocs(collection(db, "quizzes")),
+      ]);
+      const t: Record<string, string> = {};
+      quizzesSnap.forEach((d) => (t[d.id] = String((d.data() as { title?: string })?.title ?? d.id)));
+      setTitles(t);
+      setPeople(
+        rosterSnap.docs.map((d) => {
+          const data = d.data() as any;
+          return { uid: d.id, name: data.name ?? "", email: data.email ?? "" };
+        })
+      );
     } catch (e: any) {
       console.error(e);
       toast({
@@ -266,115 +177,151 @@ export function BatchGradesDashboard() {
         variant: "destructive",
       });
     } finally {
-      setLoading(false);
+      setRosterLoading(false);
     }
   };
+  const loadHistory = load;
 
-  /** Every exam the batch has taken: one row per quiz. */
-  const loadHistory = async () => {
-    if (!classId) return;
-    const cid = classId;
-    const myReq = ++historyReq.current;
-    setHistoryLoading(true);
-
-    try {
-      const [rosterSnap, quizzesSnap] = await Promise.all([
-        getDocs(fsQuery(collection(db, "users"), where("classId", "==", cid))),
-        getDocs(collection(db, "quizzes")),
-      ]);
-
-      const titles = new Map<string, string>();
-      quizzesSnap.forEach((d) =>
-        titles.set(d.id, String((d.data() as { title?: string })?.title ?? d.id))
-      );
-
-      const batch = rosterSnap.docs.map((sd) => {
-        const data = sd.data() as { name?: string; email?: string };
-        return { uid: sd.id, name: data.name ?? "", email: data.email ?? "" };
-      });
-
-      const byQuiz = new Map<
-        string,
-        {
-          date: number;
-          taken: number;
-          percents: number[];
-          scores: Map<string, { percent?: number; attempts: number }>;
-        }
-      >();
-
-      await Promise.all(
-        rosterSnap.docs.map(async (sd) => {
-          const sub = await getDocs(collection(db, `users/${sd.id}/quizzes`));
-          sub.forEach((qd) => {
+  // Watch every student's quiz results.
+  useEffect(() => {
+    setDocs({});
+    setReady(0);
+    if (people.length === 0) return;
+    const unsubs = people.map((p) => {
+      let first = true;
+      return onSnapshot(
+        collection(db, `users/${p.uid}/quizzes`),
+        (snap) => {
+          const map: Record<string, QuizResult[]> = {};
+          snap.forEach((qd) => {
             const raw = (qd.data() as { results?: QuizResult[] })?.results;
-            const results = (Array.isArray(raw) ? raw : []).filter(
-              (r) => !r?.isPractice && typeof r?.date === "number"
-            );
-            if (!results.length) return;
-
-            const firstAt = Math.min(...results.map((r) => r.date));
-            const { percent } = readLatestFromResults(results);
-
-            const entry = byQuiz.get(qd.id) ?? {
-              date: firstAt,
-              taken: 0,
-              percents: [] as number[],
-              scores: new Map<string, { percent?: number; attempts: number }>(),
-            };
-            entry.date = Math.min(entry.date, firstAt);
-            entry.taken += 1;
-            if (typeof percent === "number") entry.percents.push(percent);
-            entry.scores.set(sd.id, { percent, attempts: results.length });
-            byQuiz.set(qd.id, entry);
+            map[qd.id] = Array.isArray(raw) ? raw : [];
           });
-        })
+          setDocs((prev) => ({ ...prev, [p.uid]: map }));
+          if (first) {
+            first = false;
+            setReady((n) => n + 1);
+          } else {
+            setLastEventAt(Date.now());
+          }
+        },
+        (err) => {
+          console.error(err);
+          if (first) {
+            first = false;
+            setReady((n) => n + 1);
+          }
+        }
       );
+    });
+    return () => unsubs.forEach((u) => u());
+  }, [people]);
 
-      const rows: HistoryRow[] = [...byQuiz.entries()]
-        .map(([quizId, e]) => ({
-          quizId,
-          title: titles.get(quizId) ?? "Deleted quiz",
-          deleted: !titles.has(quizId),
-          date: e.date,
-          taken: e.taken,
-          avg: e.percents.length
-            ? Math.round(e.percents.reduce((a, b) => a + b, 0) / e.percents.length)
-            : null,
-          high: e.percents.length ? Math.max(...e.percents) : null,
-          low: e.percents.length ? Math.min(...e.percents) : null,
-          students: batch
-            .map((s) => ({
-              ...s,
-              percent: e.scores.get(s.uid)?.percent,
-              attempts: e.scores.get(s.uid)?.attempts ?? 0,
-            }))
-            .sort((a, b) => {
-              const ta = a.attempts > 0 ? 0 : 1;
-              const tb = b.attempts > 0 ? 0 : 1;
-              if (ta !== tb) return ta - tb;
-              return (b.percent ?? -1) - (a.percent ?? -1);
-            }),
-        }))
-        .sort((a, b) => b.date - a.date);
+  // if a student's watch never answers, stop showing the spinner after a while
+  useEffect(() => {
+    if (!(rosterLoading || ready < people.length)) return;
+    const t = setTimeout(() => setSlow(true), 8000);
+    return () => clearTimeout(t);
+  }, [rosterLoading, ready, people.length]);
 
-      if (myReq !== historyReq.current) return;
-      setHistoryRows(rows);
-      setHistoryStudents(rosterSnap.size);
-      setExpandedQuiz(null);
-      setHistoryLoadedFor(cid);
-    } catch (e: any) {
-      if (myReq !== historyReq.current) return;
-      console.error(e);
-      toast({
-        title: "Failed to load batch history",
-        description: String(e?.message ?? e),
-        variant: "destructive",
-      });
-    } finally {
-      if (myReq === historyReq.current) setHistoryLoading(false);
+  // ---------- Derived: the detected quiz, the roster for it, the history ----------
+  /** the quiz somebody in the batch took most recently, inside the last N hours */
+  const quizId = useMemo<string | null>(() => {
+    const seen = new Map<string, number>();
+    for (const p of people) {
+      for (const [qid, results] of Object.entries(docs[p.uid] ?? {})) {
+        const { when } = readLatestFromResults(results);
+        if (when && when >= cutoffMs && when > (seen.get(qid) ?? 0)) seen.set(qid, when);
+      }
     }
-  };
+    let best = { id: "", when: -1 };
+    for (const [id, when] of seen) if (when > best.when) best = { id, when };
+    return best.id || null;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [people, docs, cutoffMs]);
+
+  // a quiz made after the titles were read
+  useEffect(() => {
+    if (!quizId || titles[quizId]) return;
+    getDoc(doc(db, "quizzes", quizId))
+      .then((s) => setTitles((t) => ({ ...t, [quizId]: s.exists() ? String((s.data() as any)?.title ?? quizId) : quizId })))
+      .catch(() => {});
+  }, [quizId, titles]);
+
+  const quizTitle = quizId ? titles[quizId] ?? quizId : "";
+
+  const roster = useMemo<Row[]>(() => {
+    const rows = people.map((p): Row => {
+      const results = quizId ? docs[p.uid]?.[quizId] : undefined;
+      if (!quizId || !results) return { ...p, attempts: 0, status: "Not Attempted" };
+      const { when, percent } = readLatestFromResults(results);
+      return {
+        ...p,
+        attempts: results.length, // not shown, retained
+        lastAttemptAt: when,
+        scorePercent: percent,
+        status: results.length > 0 ? "Taken" : "Not Attempted",
+      };
+    });
+    if (quizId) {
+      rows.sort((a, b) => {
+        const sa = a.status === "Taken" ? 0 : 1;
+        const sb = b.status === "Taken" ? 0 : 1;
+        if (sa !== sb) return sa - sb;
+        return (b.scorePercent ?? -1) - (a.scorePercent ?? -1);
+      });
+    }
+    return rows;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [people, docs, quizId]);
+
+  /** Every exam the batch has taken: one row per quiz (practice attempts don't count). */
+  const historyRows = useMemo<HistoryRow[]>(() => {
+    const byQuiz = new Map<
+      string,
+      { date: number; taken: number; percents: number[]; scores: Map<string, { percent?: number; attempts: number }> }
+    >();
+    for (const p of people) {
+      for (const [qid, raw] of Object.entries(docs[p.uid] ?? {})) {
+        const results = raw.filter((r) => !r?.isPractice && typeof r?.date === "number");
+        if (!results.length) continue;
+        const firstAt = Math.min(...results.map((r) => r.date));
+        const { percent } = readLatestFromResults(results);
+        const entry = byQuiz.get(qid) ?? { date: firstAt, taken: 0, percents: [] as number[], scores: new Map() };
+        entry.date = Math.min(entry.date, firstAt);
+        entry.taken += 1;
+        if (typeof percent === "number") entry.percents.push(percent);
+        entry.scores.set(p.uid, { percent, attempts: results.length });
+        byQuiz.set(qid, entry);
+      }
+    }
+    return [...byQuiz.entries()]
+      .map(([qid, e]) => ({
+        quizId: qid,
+        title: titles[qid] ?? "Deleted quiz",
+        deleted: !(qid in titles),
+        date: e.date,
+        taken: e.taken,
+        avg: e.percents.length ? Math.round(e.percents.reduce((a, b) => a + b, 0) / e.percents.length) : null,
+        high: e.percents.length ? Math.max(...e.percents) : null,
+        low: e.percents.length ? Math.min(...e.percents) : null,
+        students: people
+          .map((s) => ({
+            ...s,
+            percent: e.scores.get(s.uid)?.percent,
+            attempts: e.scores.get(s.uid)?.attempts ?? 0,
+          }))
+          .sort((a, b) => {
+            const ta = a.attempts > 0 ? 0 : 1;
+            const tb = b.attempts > 0 ? 0 : 1;
+            if (ta !== tb) return ta - tb;
+            return (b.percent ?? -1) - (a.percent ?? -1);
+          }),
+      }))
+      .sort((a, b) => b.date - a.date);
+  }, [people, docs, titles]);
+  const historyStudents = people.length;
+  const historyLoading = loading;
 
   const exportHistoryCsv = () => {
     const lines = [
@@ -409,16 +356,12 @@ export function BatchGradesDashboard() {
     fetchClasses().catch((e) => console.error(e));
   }, []);
 
+  // a new batch: read its students (the watching starts by itself)
   useEffect(() => {
-    if (classId && tab === "latest") load();
+    setExpandedQuiz(null);
+    if (classId) load();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [classId, hours, tab]);
-
-  // Load history only when its tab is open, and only once per class (Refresh reloads).
-  useEffect(() => {
-    if (tab === "history" && classId && historyLoadedFor !== classId) loadHistory();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [tab, classId]);
+  }, [classId]);
 
   // ---------- Derived ----------
   const attemptedCount = useMemo(
@@ -495,6 +438,14 @@ export function BatchGradesDashboard() {
                 <TabsTrigger value="history">History</TabsTrigger>
               </TabsList>
             </Tabs>
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/40 bg-emerald-500/10 px-2.5 py-0.5 text-xs font-semibold text-emerald-700 dark:text-emerald-400">
+              <span className="relative flex h-2 w-2">
+                <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-500 opacity-75" />
+                <span className="relative inline-flex h-2 w-2 rounded-full bg-emerald-500" />
+              </span>
+              Live
+              {lastEventAt ? ` · ${new Date(lastEventAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}` : ""}
+            </span>
           </div>
           <div className="flex items-center gap-2">
             <Button

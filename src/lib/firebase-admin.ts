@@ -51,6 +51,15 @@ function readCredsObject() {
   return null;
 }
 
+/** Thrown when the server has no Firebase service-account key yet (see .env). */
+export class AdminConfigError extends Error {
+  constructor() {
+    super(
+      "The server has no Firebase admin key yet. Add FIREBASE_PROJECT_ID, FIREBASE_CLIENT_EMAIL and FIREBASE_PRIVATE_KEY to .env (and to Vercel), then restart."
+    );
+  }
+}
+
 export function getAdminApp() {
   if (cachedApp) return cachedApp;
   if (getApps().length) {
@@ -65,27 +74,16 @@ export function getAdminApp() {
     return cachedApp;
   }
 
-  // Try Application Default Credentials (works on GCP / if GOOGLE_APPLICATION_CREDENTIALS is set)
-  try {
-    cachedApp = initializeApp({ credential: applicationDefault() });
-    return cachedApp;
-  } catch {
-    throw new Error("Firebase Admin credentials are missing.");
-  }
+  // Application Default Credentials (works on GCP / if GOOGLE_APPLICATION_CREDENTIALS is set)
+  if (!process.env.GOOGLE_APPLICATION_CREDENTIALS) throw new AdminConfigError();
+  cachedApp = initializeApp({ credential: applicationDefault() });
+  return cachedApp;
 }
 
+// Created on first use, so a missing key only affects the routes that need it.
 export function getAdminAuth() {
   return _getAuth(getAdminApp());
 }
 export function getAdminDb() {
   return _getFirestore(getAdminApp());
 }
-
-/** Singletons + legacy aliases */
-export const adminApp = getAdminApp();
-export const adminAuth = _getAuth(adminApp);
-export const adminDb = _getFirestore(adminApp);
-
-// legacy aliases some pages import
-export const auth = adminAuth;
-export const db = adminDb;
