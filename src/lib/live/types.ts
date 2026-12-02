@@ -17,9 +17,12 @@ export type LiveStatus = "lobby" | "intro" | "question" | "reveal" | "leaderboar
  *  multi   select all that apply (the player is told how many)
  *  order   put the items in the right order (listed here in the RIGHT order; players get them shuffled)
  *  slider  pick a number on a scale
- *  type    type a short answer (any of `accept` counts)
+ *  type    type a short answer (any of `accept` counts) — NOT used in sets (the user doesn't want typed questions)
+ *  match   link each term to its meaning (pairs listed right; players get the meanings shuffled)
+ *  sort    put each item into one of two groups
+ *  blank   fill the gap: a sentence with "___" and words to choose from (answered like choice)
  */
-export type LiveKind = "choice" | "multi" | "order" | "slider" | "type";
+export type LiveKind = "choice" | "multi" | "order" | "slider" | "type" | "match" | "sort" | "blank";
 
 interface QBase {
   text: string;
@@ -39,9 +42,12 @@ export type MultiQ = QBase & { kind: "multi"; options: string[]; correct: number
 export type OrderQ = QBase & { kind: "order"; options: string[] };
 export type SliderQ = QBase & { kind: "slider"; min: number; max: number; step?: number; unit?: string; correct: number; tolerance?: number };
 export type TypeQ = QBase & { kind: "type"; accept: string[]; answer: string; placeholder?: string };
+export type MatchQ = QBase & { kind: "match"; pairs: [string, string][] };
+export type SortQ = QBase & { kind: "sort"; groups: [string, string]; items: { text: string; group: 0 | 1 }[] };
+export type BlankQ = QBase & { kind: "blank"; options: string[]; correct: number };
 
 /** a question in a set (host only: it holds the answer) */
-export type LiveQuestion = ChoiceQ | MultiQ | OrderQ | SliderQ | TypeQ;
+export type LiveQuestion = ChoiceQ | MultiQ | OrderQ | SliderQ | TypeQ | MatchQ | SortQ | BlankQ;
 
 export const kindOf = (q: { kind?: LiveKind } | null | undefined): LiveKind => q?.kind ?? "choice";
 
@@ -72,6 +78,12 @@ export interface PublicQuestion {
   unit?: string;
   /** type */
   placeholder?: string;
+  /** match: the terms (in order) and the meanings (shuffled) */
+  left?: string[];
+  right?: string[];
+  /** sort: the two group names and the items (shuffled) */
+  groups?: string[];
+  items?: string[];
 }
 
 export interface LiveReveal {
@@ -95,6 +107,11 @@ export interface LiveReveal {
   avg?: number | null;
   /** type: the most common answers */
   words?: { text: string; count: number; ok: boolean }[];
+  /** match: each right pair, with the % of players who linked it */
+  pairs?: { left: string; right: string; pct: number }[];
+  /** sort: each item (in the order shown) with its group and the % who placed it right */
+  sorted?: { text: string; group: number; pct: number }[];
+  groups?: string[];
   answered: number;
   correctCount: number;
   fastest: { name: string; ms: number } | null;
@@ -169,4 +186,7 @@ export const KIND_LABEL: Record<LiveKind, string> = {
   order: "Put in order",
   slider: "Guess the number",
   type: "Type the answer",
+  match: "Match up",
+  sort: "Sort it",
+  blank: "Fill the gap",
 };

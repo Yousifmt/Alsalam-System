@@ -11,7 +11,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { AnimatePresence, motion } from "framer-motion";
 import { onSnapshot, query, where } from "firebase/firestore";
-import { ArrowLeft, ArrowRight, Download, Flame, Loader2, Play, SkipForward, Trophy, Users, Volume2, VolumeX, Zap } from "lucide-react";
+import { ArrowLeft, ArrowRight, Download, Flame, Loader2, Music, Play, SkipForward, Trophy, Users, Volume2, VolumeX, Zap } from "lucide-react";
 
 import { useAuth } from "@/context/auth-context";
 import { useToast } from "@/hooks/use-toast";
@@ -33,8 +33,8 @@ import {
 } from "@/services/live-service";
 import { Avatar } from "@/components/live/avatar";
 import { ArenaBackground, ArenaLogo, Confetti, CountUp, LivePill, TimerRing } from "@/components/live/arena-ui";
-import { Exhibit, HostAnswerArea, HostRevealCenter, KindBadge } from "@/components/live/kinds";
-import { isMuted, setMuted, sfx, unlockAudio } from "@/components/live/sfx";
+import { Exhibit, HostAnswerArea, HostRevealCenter, KindBadge, QuestionText } from "@/components/live/kinds";
+import { isMusicOn, isMuted, music, setMusicOn, setMuted, sfx, unlockAudio } from "@/components/live/sfx";
 import { LivePreviewContext } from "@/components/live/preview";
 
 const INTRO_MS = 3800;
@@ -62,6 +62,8 @@ export function HostScreen({ gameId }: { gameId: string }) {
   const isAdmin = role === "admin";
 
   useEffect(() => setMutedState(isMuted()), []);
+  const [musicOn, setMusicOnState] = useState(true);
+  useEffect(() => setMusicOnState(isMusicOn()), []);
 
   // preview: fixed data, no database
   useEffect(() => {
@@ -260,6 +262,16 @@ export function HostScreen({ gameId }: { gameId: string }) {
     });
   };
 
+  // background music: calm in the lobby/leaderboard, faster while a question is open,
+  // silent for the reveal and the podium so their sounds stand out
+  useEffect(() => {
+    if (preview || muted || !musicOn) return music.stop();
+    if (status === "question") music.play("question");
+    else if (status === "lobby" || status === "intro" || status === "leaderboard") music.play("lobby");
+    else music.stop();
+  }, [status, muted, musicOn, preview]);
+  useEffect(() => () => music.stop(), []);
+
   /* ---------------- render ---------------- */
 
   if (loading || leaving || (!game && !notFound)) {
@@ -314,6 +326,20 @@ export function HostScreen({ gameId }: { gameId: string }) {
             title={muted ? "Sound on" : "Sound off"}
           >
             {muted ? <VolumeX className="h-4 w-4" /> : <Volume2 className="h-4 w-4" />}
+          </button>
+          <button
+            onClick={() => {
+              const m = !musicOn;
+              setMusicOn(m);
+              setMusicOnState(m);
+              if (m) unlockAudio();
+            }}
+            className="relative rounded-full bg-white/10 p-2 hover:bg-white/20"
+            aria-label={musicOn ? "Music off" : "Music on"}
+            title={musicOn ? "Music off" : "Music on"}
+          >
+            <Music className={`h-4 w-4 ${musicOn ? "" : "opacity-50"}`} />
+            {!musicOn && <span aria-hidden className="absolute left-1/2 top-1/2 h-0.5 w-5 -translate-x-1/2 -translate-y-1/2 rotate-45 rounded bg-current" />}
           </button>
           {game.status === "lobby" && (
             <button onClick={closeLobby} className="rounded-full px-3 py-1 text-xs font-semibold text-white/60 hover:bg-white/10 hover:text-white">
@@ -454,7 +480,9 @@ export function HostScreen({ gameId }: { gameId: string }) {
                   {game.q.topic} · Question {cur + 1}/{game.total}
                   {game.q.double && <span className="rounded-full bg-amber-400 px-2 py-0.5 text-[#0d1338]">⚡ Double points</span>}
                 </p>
-                <h2 className="mt-2 font-headline text-2xl font-black leading-tight text-[#0d1338] sm:text-3xl lg:text-4xl">{game.q.text}</h2>
+                <h2 className="mt-2 font-headline text-2xl font-black leading-tight text-[#0d1338] sm:text-3xl lg:text-4xl">
+                  <QuestionText text={game.q.text} fill={status === "reveal" && game.reveal?.correct !== undefined && game.q.kind === "blank" ? game.q.options?.[game.reveal.correct] : null} />
+                </h2>
               </motion.div>
               {game.q.exhibit && (
                 <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.2 }} className="mx-auto w-full max-w-4xl">

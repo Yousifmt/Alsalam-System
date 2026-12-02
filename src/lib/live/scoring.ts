@@ -45,6 +45,15 @@ export function toPublic(q: LiveQuestion): PublicQuestion {
     }
     case "slider":
       return { ...base, min: q.min, max: q.max, step: q.step ?? 1, unit: q.unit ?? "" };
+    case "match": {
+      const meanings = q.pairs.map((p) => p[1]);
+      let right = shuffle(meanings);
+      // never hand out the meanings already lined up
+      for (let i = 0; i < 5 && right.every((r, k) => r === meanings[k]); i++) right = shuffle(meanings);
+      return { ...base, left: q.pairs.map((p) => p[0]), right };
+    }
+    case "sort":
+      return { ...base, groups: [...q.groups], items: shuffle(q.items.map((i) => i.text)) };
     case "type":
       return { ...base, placeholder: q.placeholder ?? "Type your answer…" };
     default:
@@ -67,6 +76,16 @@ export function isRight(q: LiveQuestion, pub: PublicQuestion | null, a: Pick<Liv
     }
     case "slider":
       return typeof a.value === "number" && Math.abs(a.value - q.correct) <= (q.tolerance ?? 0) + 1e-9;
+    case "match": {
+      const v = Array.isArray(a.value) ? (a.value as number[]) : [];
+      const shown = pub?.right ?? q.pairs.map((p) => p[1]);
+      return v.length === q.pairs.length && new Set(v).size === v.length && v.every((ri, li) => shown[ri] === q.pairs[li][1]);
+    }
+    case "sort": {
+      const v = Array.isArray(a.value) ? (a.value as number[]) : [];
+      const shown = pub?.items ?? q.items.map((i) => i.text);
+      return v.length === shown.length && shown.every((t, k) => q.items.find((i) => i.text === t)?.group === v[k]);
+    }
     case "type": {
       if (typeof a.value !== "string") return false;
       const v = compact(a.value);
@@ -187,6 +206,27 @@ export function scoreQuestion(
     case "order":
       Object.assign(reveal, { correctOrder: [...q.options] });
       break;
+    case "match": {
+      const shown = pub?.right ?? q.pairs.map((p) => p[1]);
+      const pct = (n: number) => (got.length ? Math.round((n / got.length) * 100) : 0);
+      const pairs = q.pairs.map(([left, right], li) => ({
+        left,
+        right,
+        pct: pct(got.filter((g) => Array.isArray(g.a.value) && shown[(g.a.value as number[])[li]] === right).length),
+      }));
+      Object.assign(reveal, { pairs });
+      break;
+    }
+    case "sort": {
+      const shown = pub?.items ?? q.items.map((i) => i.text);
+      const pct = (n: number) => (got.length ? Math.round((n / got.length) * 100) : 0);
+      const sorted = shown.map((text, k) => {
+        const group = q.items.find((i) => i.text === text)?.group ?? 0;
+        return { text, group, pct: pct(got.filter((g) => Array.isArray(g.a.value) && (g.a.value as number[])[k] === group).length) };
+      });
+      Object.assign(reveal, { sorted, groups: [...q.groups] });
+      break;
+    }
     case "slider": {
       const buckets = sliderBuckets(q.min, q.max, q.step ?? 1);
       const counts = buckets.map(() => 0);

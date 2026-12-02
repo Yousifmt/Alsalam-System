@@ -21,7 +21,7 @@ import { KIND_LABEL, type AnswerValue, type LiveGame, type LivePlayer } from "@/
 import { gameRef, joinLiveGame, playerRef, playersCol, readGame, sendLiveAnswer } from "@/services/live-service";
 import { AVATAR_COUNT, AVATAR_NAMES, Avatar } from "@/components/live/avatar";
 import { ArenaBackground, ArenaLogo, Confetti, CountUp, LivePill } from "@/components/live/arena-ui";
-import { AnswerSummary, Exhibit, KindBadge, PlayerAnswer, answerIcon, rightAnswerText, type MyAnswer } from "@/components/live/kinds";
+import { AnswerSummary, Exhibit, KindBadge, PlayerAnswer, QuestionText, answerIcon, rightAnswerText, type MyAnswer } from "@/components/live/kinds";
 import { LivePreviewContext } from "@/components/live/preview";
 
 /** the host's podium takes this long; players wait before seeing their place (no spoilers) */
@@ -387,7 +387,7 @@ export function PlayerScreen({ gameId }: { gameId: string }) {
           {q.double && <span className="rounded-full bg-amber-400 px-3 py-1 text-xs font-black uppercase tracking-wider text-[#0d1338]">⚡ Double points</span>}
         </div>
         <motion.h2 initial={{ opacity: 0, y: -10 }} animate={{ opacity: 1, y: 0 }} className="rounded-2xl bg-white px-4 py-4 text-center font-headline text-xl font-black leading-snug text-[#0d1338] shadow-xl sm:text-2xl">
-          {q.text}
+          <QuestionText text={q.text} />
         </motion.h2>
         {q.exhibit && <Exhibit text={q.exhibit} size="sm" />}
         {sendError && <p className="rounded-xl bg-rose-500/20 p-2 text-center text-sm font-semibold text-rose-200">{sendError}</p>}

@@ -9,7 +9,7 @@
 
 import { useMemo, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
-import { Binary, Check, CircleDot, Keyboard, ListChecks, ListOrdered, Send, SlidersHorizontal, Terminal, Undo2, X } from "lucide-react";
+import { Binary, Check, CircleDot, Columns2, Keyboard, Link2, ListChecks, ListOrdered, Send, SlidersHorizontal, Terminal, TextCursorInput, Undo2, X } from "lucide-react";
 import type { AnswerValue, LiveKind, LiveReveal, PublicQuestion } from "@/lib/live/types";
 import { isTrueFalse, optStyle } from "@/components/live/arena-ui";
 
@@ -19,7 +19,72 @@ const KIND_UI: Record<LiveKind, { icon: typeof Check; label: string }> = {
   order: { icon: ListOrdered, label: "Put in order" },
   slider: { icon: SlidersHorizontal, label: "Guess the number" },
   type: { icon: Keyboard, label: "Type the answer" },
+  match: { icon: Link2, label: "Match up" },
+  sort: { icon: Columns2, label: "Sort it" },
+  blank: { icon: TextCursorInput, label: "Fill the gap" },
 };
+
+/** colours that tie a term to the meaning it was linked to */
+const PAIR = ["from-[#f7861e] to-amber-500", "from-sky-500 to-cyan-500", "from-emerald-500 to-teal-500", "from-violet-500 to-fuchsia-500"];
+
+/** the question text; "___" becomes a gap (filled with the word once it is known) */
+export function QuestionText({ text, fill }: { text: string; fill?: string | null }) {
+  const parts = text.split("___");
+  if (parts.length < 2) return <>{text}</>;
+  return (
+    <>
+      {parts[0]}
+      {fill ? (
+        <motion.span
+          initial={{ scale: 0.6, opacity: 0 }}
+          animate={{ scale: 1, opacity: 1 }}
+          transition={{ type: "spring", stiffness: 300, damping: 16, delay: 0.3 }}
+          className="mx-1 inline-block rounded-xl bg-emerald-500 px-3 text-white"
+        >
+          {fill}
+        </motion.span>
+      ) : (
+        <span className="mx-1 inline-block w-28 translate-y-1 border-b-4 border-dashed border-[#f7861e] sm:w-36" />
+      )}
+      {parts.slice(1).join("___")}
+    </>
+  );
+}
+
+/** "x of y got it all right" ring (order / match / sort) */
+function ExactRing({ reveal, label }: { reveal: LiveReveal; label: string }) {
+  const pct = reveal.answered ? Math.round((reveal.correctCount / reveal.answered) * 100) : 0;
+  const C = 2 * Math.PI * 42;
+  return (
+    <div className="flex items-center justify-center gap-6">
+      <svg viewBox="0 0 100 100" className="h-32 w-32 -rotate-90">
+        <circle cx="50" cy="50" r="42" fill="none" stroke="rgba(255,255,255,0.12)" strokeWidth="10" />
+        <motion.circle
+          cx="50"
+          cy="50"
+          r="42"
+          fill="none"
+          stroke="#34d399"
+          strokeWidth="10"
+          strokeLinecap="round"
+          strokeDasharray={C}
+          initial={{ strokeDashoffset: C }}
+          animate={{ strokeDashoffset: C * (1 - pct / 100) }}
+          transition={{ duration: 1.2, ease: "easeOut", delay: 0.2 }}
+        />
+      </svg>
+      <div className="text-left">
+        <p className="font-headline text-5xl font-black">
+          {reveal.correctCount}
+          <span className="text-2xl text-white/50"> / {reveal.answered}</span>
+        </p>
+        <p className="text-sm font-semibold uppercase tracking-wider text-white/60">{label}</p>
+      </div>
+    </div>
+  );
+}
+
+const Pct = ({ v }: { v: number }) => <span className="rounded-full bg-black/25 px-2 py-0.5 text-xs font-black">{v}%</span>;
 
 export function kindLabel(q: Pick<PublicQuestion, "kind" | "options" | "count">) {
   if (q.kind === "choice" && q.options && isTrueFalse(q.options)) return "True or false";
@@ -99,9 +164,92 @@ function OptionTiles({ q, rev, correct }: { q: PublicQuestion; rev: boolean; cor
 /** the bottom of the host screen */
 export function HostAnswerArea({ q, reveal }: { q: PublicQuestion; reveal: LiveReveal | null }) {
   const rev = !!reveal;
-  if (q.kind === "choice" || q.kind === "multi") {
+  if (q.kind === "choice" || q.kind === "multi" || q.kind === "blank") {
     const correct = q.kind === "multi" ? reveal?.correctSet ?? [] : reveal?.correct !== undefined ? [reveal.correct] : [];
     return <OptionTiles q={q} rev={rev} correct={correct} />;
+  }
+
+  if (q.kind === "match") {
+    if (rev && reveal?.pairs) {
+      return (
+        <div className="grid gap-2">
+          {reveal.pairs.map((p, i) => (
+            <motion.div
+              key={p.left}
+              initial={{ opacity: 0, y: 16 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ delay: 0.2 + i * 0.3, type: "spring", stiffness: 260, damping: 20 }}
+              className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1.4fr)] items-center gap-3"
+            >
+              <span className={`rounded-2xl bg-gradient-to-br px-4 py-3 text-lg font-black shadow-lg ${PAIR[i % 4]}`}>{p.left}</span>
+              <Link2 className="h-6 w-6 text-white/70" />
+              <span className="flex items-center justify-between gap-2 rounded-2xl bg-white px-4 py-3 text-lg font-bold text-[#0d1338] shadow-lg">
+                {p.right}
+                <span className="rounded-full bg-emerald-500 px-2 py-0.5 text-xs font-black text-white">{p.pct}%</span>
+              </span>
+            </motion.div>
+          ))}
+        </div>
+      );
+    }
+    return (
+      <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)] gap-3">
+        <div className="space-y-2">
+          {(q.left ?? []).map((t, i) => (
+            <motion.div key={t} initial={{ x: -30, opacity: 0 }} animate={{ x: 0, opacity: 1 }} transition={{ delay: i * 0.08 }} className={`rounded-2xl bg-gradient-to-br px-4 py-3 text-lg font-black shadow-lg ${PAIR[i % 4]}`}>
+              {t}
+            </motion.div>
+          ))}
+        </div>
+        <div className="space-y-2">
+          {(q.right ?? []).map((t, i) => (
+            <motion.div key={t} initial={{ x: 30, opacity: 0 }} animate={{ x: 0, opacity: 1 }} transition={{ delay: 0.2 + i * 0.08 }} className="rounded-2xl bg-white/10 px-4 py-3 text-lg font-bold ring-1 ring-white/20">
+              {t}
+            </motion.div>
+          ))}
+        </div>
+      </div>
+    );
+  }
+
+  if (q.kind === "sort") {
+    const groups = q.groups ?? [];
+    return (
+      <div className="space-y-3">
+        {!rev && (
+          <div className="flex flex-wrap justify-center gap-2">
+            {(q.items ?? []).map((t, i) => (
+              <motion.span key={t} initial={{ y: 20, opacity: 0 }} animate={{ y: 0, opacity: 1 }} transition={{ delay: i * 0.08 }} className="rounded-xl bg-white px-4 py-2 text-lg font-bold text-[#0d1338] shadow-lg">
+                {t}
+              </motion.span>
+            ))}
+          </div>
+        )}
+        <div className="grid gap-3 md:grid-cols-2">
+          {groups.map((g, gi) => (
+            <div key={g} className={`rounded-2xl p-3 ring-2 ${gi === 0 ? "bg-sky-500/15 ring-sky-400/50" : "bg-[#f7861e]/15 ring-[#f7861e]/50"}`}>
+              <p className="mb-2 text-center text-sm font-black uppercase tracking-wider">{g}</p>
+              <div className="flex min-h-[3rem] flex-wrap justify-center gap-2">
+                {rev &&
+                  (reveal?.sorted ?? [])
+                    .filter((x) => x.group === gi)
+                    .map((x, i) => (
+                      <motion.span
+                        key={x.text}
+                        initial={{ scale: 0, opacity: 0 }}
+                        animate={{ scale: 1, opacity: 1 }}
+                        transition={{ delay: 0.25 + i * 0.2, type: "spring", stiffness: 320, damping: 16 }}
+                        className={`flex items-center gap-2 rounded-xl px-3 py-2 text-base font-bold shadow ${gi === 0 ? "bg-sky-500" : "bg-[#f7861e]"}`}
+                      >
+                        {x.text} <Pct v={x.pct} />
+                      </motion.span>
+                    ))}
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+    );
   }
 
   if (q.kind === "order") {
@@ -171,7 +319,14 @@ export function HostAnswerArea({ q, reveal }: { q: PublicQuestion; reveal: LiveR
 
 /** the middle of the host screen after the answer is shown */
 export function HostRevealCenter({ q, reveal }: { q: PublicQuestion; reveal: LiveReveal }) {
-  if (q.kind === "choice" || q.kind === "multi") {
+  if (q.kind === "match" || q.kind === "sort") {
+    return (
+      <Center explain={reveal.explain}>
+        <ExactRing reveal={reveal} label={q.kind === "match" ? "matched every pair" : "sorted every item"} />
+      </Center>
+    );
+  }
+  if (q.kind === "choice" || q.kind === "multi" || q.kind === "blank") {
     const opts = q.options ?? [];
     const counts = reveal.counts ?? [];
     const correct = q.kind === "multi" ? reveal.correctSet ?? [] : [reveal.correct ?? -1];
@@ -206,34 +361,9 @@ export function HostRevealCenter({ q, reveal }: { q: PublicQuestion; reveal: Liv
   }
 
   if (q.kind === "order") {
-    const pct = reveal.answered ? Math.round((reveal.correctCount / reveal.answered) * 100) : 0;
     return (
       <Center explain={reveal.explain}>
-        <div className="flex items-center justify-center gap-6">
-          <svg viewBox="0 0 100 100" className="h-36 w-36 -rotate-90">
-            <circle cx="50" cy="50" r="42" fill="none" stroke="rgba(255,255,255,0.12)" strokeWidth="10" />
-            <motion.circle
-              cx="50"
-              cy="50"
-              r="42"
-              fill="none"
-              stroke="#34d399"
-              strokeWidth="10"
-              strokeLinecap="round"
-              strokeDasharray={2 * Math.PI * 42}
-              initial={{ strokeDashoffset: 2 * Math.PI * 42 }}
-              animate={{ strokeDashoffset: 2 * Math.PI * 42 * (1 - pct / 100) }}
-              transition={{ duration: 1.2, ease: "easeOut", delay: 0.2 }}
-            />
-          </svg>
-          <div className="text-left">
-            <p className="font-headline text-5xl font-black">
-              {reveal.correctCount}
-              <span className="text-2xl text-white/50"> / {reveal.answered}</span>
-            </p>
-            <p className="text-sm font-semibold uppercase tracking-wider text-white/60">got the exact order</p>
-          </div>
-        </div>
+        <ExactRing reveal={reveal} label="got the exact order" />
       </Center>
     );
   }
@@ -313,6 +443,8 @@ export function PlayerAnswer({ q, onSubmit }: { q: PublicQuestion; onSubmit: (a:
   if (q.kind === "order") return <OrderInput q={q} onSubmit={onSubmit} />;
   if (q.kind === "slider") return <SliderInput q={q} onSubmit={onSubmit} />;
   if (q.kind === "type") return <TypeInput q={q} onSubmit={onSubmit} />;
+  if (q.kind === "match") return <MatchInput q={q} onSubmit={onSubmit} />;
+  if (q.kind === "sort") return <SortInput q={q} onSubmit={onSubmit} />;
   const opts = q.options ?? [];
   return (
     <div className={`grid flex-1 gap-3 ${opts.length === 2 ? "grid-cols-2" : "grid-cols-1 sm:grid-cols-2"}`}>
@@ -477,6 +609,103 @@ function SliderInput({ q, onSubmit }: { q: PublicQuestion; onSubmit: (a: MyAnswe
   );
 }
 
+/** tap a term, then its meaning; tap a linked meaning to undo */
+function MatchInput({ q, onSubmit }: { q: PublicQuestion; onSubmit: (a: MyAnswer) => void }) {
+  const left = q.left ?? [];
+  const right = q.right ?? [];
+  const [sel, setSel] = useState<number | null>(0);
+  const [map, setMap] = useState<(number | undefined)[]>(() => left.map(() => undefined));
+  const ownerOf = (ri: number) => map.findIndex((x) => x === ri);
+  const nextFree = (m: (number | undefined)[]) => {
+    const i = m.findIndex((x) => x === undefined);
+    return i === -1 ? null : i;
+  };
+  const tapRight = (ri: number) => {
+    const owner = ownerOf(ri);
+    if (sel === null) {
+      if (owner === -1) return;
+      const m = map.map((x, i) => (i === owner ? undefined : x));
+      setMap(m);
+      setSel(owner);
+      return;
+    }
+    const m = map.map((x, i) => (i === sel ? ri : x === ri ? undefined : x));
+    setMap(m);
+    setSel(nextFree(m));
+  };
+  const done = map.every((x) => x !== undefined);
+  return (
+    <div className="flex flex-1 flex-col gap-3">
+      <p className="text-center text-sm font-bold text-amber-200">Tap a term, then its meaning</p>
+      <div className="grid flex-1 grid-cols-2 gap-2">
+        <div className="space-y-2">
+          {left.map((t, i) => (
+            <motion.button
+              key={t}
+              whileTap={{ scale: 0.95 }}
+              onClick={() => setSel(i)}
+              className={`flex min-h-[3.6rem] w-full items-center rounded-xl bg-gradient-to-br px-3 py-2 text-left text-base font-black shadow ${PAIR[i % 4]} ${sel === i ? "ring-4 ring-white" : ""} ${map[i] !== undefined && sel !== i ? "opacity-70" : ""}`}
+            >
+              {t}
+            </motion.button>
+          ))}
+        </div>
+        <div className="space-y-2">
+          {right.map((t, ri) => {
+            const owner = ownerOf(ri);
+            return (
+              <motion.button
+                key={t}
+                whileTap={{ scale: 0.95 }}
+                onClick={() => tapRight(ri)}
+                className={`flex min-h-[3.6rem] w-full items-center rounded-xl px-3 py-2 text-left text-sm font-bold leading-snug shadow ${owner === -1 ? "bg-white text-[#0d1338]" : `bg-gradient-to-br text-white ${PAIR[owner % 4]}`}`}
+              >
+                {t}
+              </motion.button>
+            );
+          })}
+        </div>
+      </div>
+      <SubmitButton disabled={!done} onClick={() => onSubmit({ value: map as number[] })} />
+    </div>
+  );
+}
+
+/** each item goes into one of the two groups */
+function SortInput({ q, onSubmit }: { q: PublicQuestion; onSubmit: (a: MyAnswer) => void }) {
+  const items = q.items ?? [];
+  const groups = q.groups ?? ["A", "B"];
+  const [pick, setPick] = useState<(number | undefined)[]>(() => items.map(() => undefined));
+  const set = (i: number, g: number) => setPick((p) => p.map((x, k) => (k === i ? g : x)));
+  return (
+    <div className="flex flex-1 flex-col gap-3">
+      <p className="text-center text-sm font-bold text-amber-200">Put each one in its group</p>
+      <div className="flex-1 space-y-2">
+        {items.map((t, i) => (
+          <motion.div key={t} initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: i * 0.05 }} className="rounded-2xl bg-white/10 p-2 ring-1 ring-white/15">
+            <p className="px-1 pb-1.5 text-center text-base font-bold">{t}</p>
+            <div className="grid grid-cols-2 gap-2">
+              {groups.map((g, gi) => (
+                <motion.button
+                  key={g}
+                  whileTap={{ scale: 0.95 }}
+                  onClick={() => set(i, gi)}
+                  className={`rounded-xl px-2 py-2 text-sm font-black transition-colors ${
+                    pick[i] === gi ? (gi === 0 ? "bg-sky-500 text-white ring-2 ring-white" : "bg-[#f7861e] text-white ring-2 ring-white") : "bg-white/10 text-white/80"
+                  }`}
+                >
+                  {g}
+                </motion.button>
+              ))}
+            </div>
+          </motion.div>
+        ))}
+      </div>
+      <SubmitButton disabled={pick.some((x) => x === undefined)} onClick={() => onSubmit({ value: pick as number[] })} />
+    </div>
+  );
+}
+
 function TypeInput({ q, onSubmit }: { q: PublicQuestion; onSubmit: (a: MyAnswer) => void }) {
   const [t, setT] = useState("");
   const send = () => t.trim() && onSubmit({ value: t.trim().slice(0, 60) });
@@ -511,7 +740,12 @@ export function AnswerSummary({ q, mine }: { q: PublicQuestion; mine: MyAnswer }
 
 export function answerText(q: PublicQuestion, a: MyAnswer): string {
   const opts = q.options ?? [];
-  if (q.kind === "choice") return a.choice !== undefined ? opts[a.choice] ?? "" : "";
+  if (q.kind === "choice" || q.kind === "blank") return a.choice !== undefined ? opts[a.choice] ?? "" : "";
+  if (q.kind === "match") return (Array.isArray(a.value) ? (a.value as number[]) : []).map((ri, li) => `${q.left?.[li]} → ${q.right?.[ri]}`).join(" · ");
+  if (q.kind === "sort") {
+    const v = Array.isArray(a.value) ? (a.value as number[]) : [];
+    return (q.groups ?? []).map((g, gi) => `${g}: ${(q.items ?? []).filter((_, k) => v[k] === gi).join(", ")}`).join(" · ");
+  }
   if (q.kind === "multi") return (Array.isArray(a.value) ? (a.value as number[]) : []).map((i) => opts[i]).join(" + ");
   if (q.kind === "order") return (Array.isArray(a.value) ? (a.value as number[]) : []).map((i) => opts[i]).join(" → ");
   if (q.kind === "slider") return typeof a.value === "number" ? `${fmtNum(a.value, q.step)}${q.unit ? ` ${q.unit}` : ""}` : "";
@@ -525,12 +759,14 @@ export function rightAnswerText(q: PublicQuestion, r: LiveReveal): string {
   if (q.kind === "order") return (r.correctOrder ?? []).join(" → ");
   if (q.kind === "slider") return r.correctValue !== undefined ? `${fmtNum(r.correctValue, q.step)}${q.unit ? ` ${q.unit}` : ""}` : "";
   if (q.kind === "type") return r.answer ?? "";
+  if (q.kind === "match") return (r.pairs ?? []).map((p) => `${p.left} → ${p.right}`).join(" · ");
+  if (q.kind === "sort") return (r.groups ?? []).map((g, gi) => `${g}: ${(r.sorted ?? []).filter((x) => x.group === gi).map((x) => x.text).join(", ")}`).join(" · ");
   return r.correct !== undefined ? opts[r.correct] ?? "" : "";
 }
 
 /** the colour/icon used for "my answer" on the locked-in screen */
 export function answerIcon(q: PublicQuestion, a: MyAnswer) {
-  if (q.kind === "choice" && a.choice !== undefined && q.options) return optStyle(q.options, a.choice);
+  if ((q.kind === "choice" || q.kind === "blank") && a.choice !== undefined && q.options) return optStyle(q.options, a.choice);
   const Icon = KIND_UI[q.kind].icon;
   return { grad: "from-[#f7861e] to-amber-400", hex: "#f7861e", icon: Icon, ring: "ring-amber-300" };
 }

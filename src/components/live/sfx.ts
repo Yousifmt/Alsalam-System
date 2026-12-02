@@ -80,6 +80,157 @@ function noise(dur: number, opts: { gain?: number; at?: number; freq?: number; q
   src.stop(t + dur + 0.02);
 }
 
+/* ================================================================ background music
+ * Light, upbeat loops written here (A minor: Am–F–C–G), played on the host screen only.
+ *   "lobby"    112 BPM: soft kick, bass, plucked arpeggio and a quiet pad
+ *   "question" 128 BPM: four-on-the-floor kick, off-beat hats, driving bass, fast arpeggio
+ * Notes are scheduled a little ahead with the audio clock (steady timing).
+ */
+const MUSIC_KEY = "live:music";
+export const isMusicOn = () => {
+  try {
+    return localStorage.getItem(MUSIC_KEY) !== "0";
+  } catch {
+    return true;
+  }
+};
+export const setMusicOn = (on: boolean) => {
+  try {
+    localStorage.setItem(MUSIC_KEY, on ? "1" : "0");
+  } catch {
+    /* ignore */
+  }
+  if (!on) music.stop();
+};
+
+export type MusicTrack = "lobby" | "question";
+const CHORDS = [
+  [57, 60, 64], // Am
+  [53, 57, 60], // F
+  [48, 52, 55], // C
+  [55, 59, 62], // G
+];
+const BPM: Record<MusicTrack, number> = { lobby: 112, question: 128 };
+const hz = (midi: number) => 440 * Math.pow(2, (midi - 69) / 12);
+
+let track: MusicTrack | null = null;
+let timer: number | null = null;
+let step = 0;
+let nextAt = 0;
+let bus: GainNode | null = null;
+let hiss: AudioBuffer | null = null;
+
+function note(c: AudioContext, freq: number, t: number, dur: number, type: OscillatorType, gain: number, cutoff?: number) {
+  if (!bus) return;
+  const o = c.createOscillator();
+  const g = c.createGain();
+  o.type = type;
+  o.frequency.setValueAtTime(freq, t);
+  g.gain.setValueAtTime(0.0001, t);
+  g.gain.exponentialRampToValueAtTime(gain, t + 0.01);
+  g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+  if (cutoff) {
+    const f = c.createBiquadFilter();
+    f.type = "lowpass";
+    f.frequency.value = cutoff;
+    o.connect(f).connect(g);
+  } else o.connect(g);
+  g.connect(bus);
+  o.start(t);
+  o.stop(t + dur + 0.05);
+}
+
+function kick(c: AudioContext, t: number, gain: number) {
+  if (!bus) return;
+  const o = c.createOscillator();
+  const g = c.createGain();
+  o.frequency.setValueAtTime(150, t);
+  o.frequency.exponentialRampToValueAtTime(45, t + 0.12);
+  g.gain.setValueAtTime(gain, t);
+  g.gain.exponentialRampToValueAtTime(0.0001, t + 0.18);
+  o.connect(g).connect(bus);
+  o.start(t);
+  o.stop(t + 0.2);
+}
+
+function hat(c: AudioContext, t: number, gain: number, dur = 0.04, freq = 7000) {
+  if (!bus) return;
+  if (!hiss) {
+    hiss = c.createBuffer(1, Math.floor(c.sampleRate * 0.2), c.sampleRate);
+    const d = hiss.getChannelData(0);
+    for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+  }
+  const src = c.createBufferSource();
+  src.buffer = hiss;
+  const f = c.createBiquadFilter();
+  f.type = freq > 3000 ? "highpass" : "bandpass";
+  f.frequency.value = freq;
+  const g = c.createGain();
+  g.gain.setValueAtTime(gain, t);
+  g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+  src.connect(f).connect(g).connect(bus);
+  src.start(t);
+  src.stop(t + dur + 0.02);
+}
+
+/** one sixteenth-note step of the current track */
+function play16(c: AudioContext, s: number, t: number, six: number) {
+  const i = s % 16;
+  const ch = CHORDS[Math.floor(s / 16) % 4];
+  if (track === "question") {
+    if (i % 4 === 0) kick(c, t, 0.55);
+    if (i % 4 === 2) hat(c, t, 0.16);
+    else if (i % 2 === 1) hat(c, t, 0.05);
+    if (i === 4 || i === 12) hat(c, t, 0.12, 0.12, 1500); // clap
+    if (i % 2 === 0) note(c, hz(ch[0] - 24 + (i % 4 === 2 ? 12 : 0)), t, six * 1.8, "sawtooth", 0.1, 700);
+    note(c, hz(ch[[0, 1, 2, 1][i % 4]] + 12), t, six * 0.9, "square", 0.03, 2600);
+  } else {
+    if (i === 0 || i === 8) kick(c, t, 0.35);
+    if (i === 4 || i === 12) hat(c, t, 0.08);
+    if (i === 0 || i === 6 || i === 10) note(c, hz(ch[0] - 24), t, six * 3, "triangle", 0.16);
+    if (i % 2 === 0) note(c, hz(ch[(i / 2) % 3] + 12), t, six * 1.6, "triangle", 0.05);
+    if (i === 0) ch.forEach((n) => note(c, hz(n), t, six * 15, "sine", 0.025));
+  }
+}
+
+function scheduler() {
+  const c = ctx;
+  if (!c || !track || isMuted() || !isMusicOn()) return music.stop();
+  const six = 60 / BPM[track] / 4;
+  // after the tab was in the background: carry on from now, don't burst
+  if (nextAt < c.currentTime) nextAt = c.currentTime + 0.05;
+  while (nextAt < c.currentTime + 0.12) {
+    play16(c, step, nextAt, six);
+    nextAt += six;
+    step++;
+  }
+}
+
+export const music = {
+  play(next: MusicTrack) {
+    if (track === next && timer) return;
+    const c = ac();
+    if (!c || !isMusicOn()) return;
+    if (!bus) {
+      bus = c.createGain();
+      bus.gain.value = 0.4;
+      bus.connect(c.destination);
+    }
+    if (track !== next) step = 0;
+    track = next;
+    nextAt = c.currentTime + 0.05;
+    if (!timer) timer = window.setInterval(scheduler, 25);
+  },
+  stop() {
+    if (timer) window.clearInterval(timer);
+    timer = null;
+    track = null;
+    // notes already scheduled go quiet with the old bus
+    bus?.disconnect();
+    bus = null;
+  },
+};
+
 export const sfx = {
   /** a player joined */
   join: () => {
