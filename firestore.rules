@@ -79,6 +79,47 @@ service cloud.firestore {
       }
     }
 
+    // ---------------- Live Arena (live class quiz) ----------------
+    // The admin hosts and writes the game and all scores. A student may only join
+    // (their own player doc) and send ONE answer per question, stamped with the
+    // server time, while that question is open and before its time is up.
+    match /liveGames/{gameId} {
+      function game() {
+        return get(/databases/$(database)/documents/liveGames/$(gameId)).data;
+      }
+      allow read: if isActive();
+      allow create, update, delete: if isAdmin();
+
+      match /players/{uid} {
+        allow read: if isActive();
+        allow create: if isSelf(uid) && isActive()
+          && game().open == true
+          && (game().classId == 'all' || profile().get('classId', '') == game().classId)
+          && request.resource.data.keys().hasOnly(['uid', 'name', 'avatar', 'joinedAt'])
+          && request.resource.data.uid == uid
+          && request.resource.data.avatar is int;
+        // a student may only change their character; scores are the host's
+        allow update: if isAdmin()
+          || (isSelf(uid) && isActive() && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['avatar']));
+        allow delete: if isAdmin();
+      }
+
+      match /answers/{answerId} {
+        allow read: if isAdmin() || (isActive() && resource.data.uid == request.auth.uid);
+        allow create: if isActive()
+          && answerId == string(request.resource.data.q) + '_' + request.auth.uid
+          && request.resource.data.keys().hasOnly(['uid', 'q', 'choice', 'at'])
+          && request.resource.data.uid == request.auth.uid
+          && request.resource.data.at == request.time
+          && request.resource.data.choice is int
+          && exists(/databases/$(database)/documents/liveGames/$(gameId)/players/$(request.auth.uid))
+          && game().status == 'question'
+          && game().current == request.resource.data.q
+          && request.time <= game().startedAt + duration.value(int(game().q.time) + 3, 's');
+        allow update, delete: if isAdmin();
+      }
+    }
+
     // ---------------- shared files metadata ----------------
     match /files/{fileId} {
       allow read: if isActive();

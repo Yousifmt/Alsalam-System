@@ -7,6 +7,7 @@ import { Check, Clock, ClipboardPen, Download, Eye, ListChecks, Loader2, Lock, P
 import { Button } from "@/components/ui/button";
 import { PageHeader } from "@/components/dashboard/page-header";
 import { BatchActivitiesDashboard } from "@/components/dashboard/batch-activities-dashboard";
+import { LiveArenaPanel, LiveGameBanner } from "@/components/live/live-panels";
 import { useAuth } from "@/context/auth-context";
 import { useToast } from "@/hooks/use-toast";
 import { downloadBlob } from "@/lib/labs/lab-report";
@@ -103,6 +104,8 @@ export default function ActivitiesPage() {
           )
         }
       />
+
+      {isAdmin ? <LiveArenaPanel /> : <LiveGameBanner />}
 
       {isAdmin && <BatchActivitiesDashboard />}
 

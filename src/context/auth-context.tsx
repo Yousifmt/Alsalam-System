@@ -13,6 +13,8 @@ type UserProfile = {
   name?: string;
   email?: string;
   courseTag?: string;
+  /** the student's batch (for Live Arena games opened for that batch) */
+  classId?: string;
 } | null;
 
 interface AuthContextType {
@@ -73,7 +75,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           if (!snap.exists() && snap.metadata.fromCache) return;
           attempts = 0;
           const data = snap.exists()
-            ? (snap.data() as { role?: string; name?: string; email?: string; courseTag?: string; disabled?: boolean })
+            ? (snap.data() as { role?: string; name?: string; email?: string; courseTag?: string; classId?: string; disabled?: boolean })
             : null;
           if (data?.disabled === true) {
             stopWatching();
@@ -92,6 +94,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
               name: data.name ?? undefined,
               email: data.email ?? undefined,
               courseTag: data.courseTag ?? undefined,
+              classId: data.classId ?? undefined,
             });
           } else {
             // no profile document for this account

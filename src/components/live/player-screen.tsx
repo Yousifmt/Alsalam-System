@@ -1,0 +1,586 @@
+"use client";
+
+/**
+ * Live Arena — the PLAYER screen (a student's phone or laptop).
+ * join (pick a character) → lobby → [get ready → answer → result → rank] × N → final place.
+ * The question arrives through the game document WITHOUT its answer; the server stamps
+ * the time of each answer, and only the host can write scores.
+ */
+
+import { useContext, useEffect, useMemo, useState } from "react";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { motion } from "framer-motion";
+import { doc, getDoc, onSnapshot } from "firebase/firestore";
+import { ArrowLeft, Check, Clock, Flame, Loader2, Trophy, X, Zap } from "lucide-react";
+
+import { db } from "@/lib/firebase";
+import { useAuth } from "@/context/auth-context";
+import { ranked } from "@/lib/live/scoring";
+import type { LiveGame, LivePlayer } from "@/lib/live/types";
+import { gameRef, joinLiveGame, playerRef, playersCol, readGame, sendLiveAnswer } from "@/services/live-service";
+import { AVATAR_COUNT, AVATAR_NAMES, Avatar } from "@/components/live/avatar";
+import { ArenaBackground, ArenaLogo, Confetti, CountUp, LivePill, optStyle } from "@/components/live/arena-ui";
+import { LivePreviewContext } from "@/components/live/preview";
+
+/** the host's podium takes this long; players wait before seeing their place (no spoilers) */
+const PODIUM_SUSPENSE_MS = 11500;
+type AuthUser = NonNullable<ReturnType<typeof useAuth>["user"]>;
+
+const vibrate = (p: number | number[]) => {
+  try {
+    navigator.vibrate?.(p);
+  } catch {
+    /* not supported */
+  }
+};
+const ordinal = (n: number) => `${n}${n % 100 >= 11 && n % 100 <= 13 ? "th" : ["th", "st", "nd", "rd"][n % 10] ?? "th"}`;
+const hashAvatar = (s: string) => [...s].reduce((a, c) => (a * 31 + c.charCodeAt(0)) >>> 0, 7) % AVATAR_COUNT;
+
+export function PlayerScreen({ gameId }: { gameId: string }) {
+  const preview = useContext(LivePreviewContext);
+  const auth = useAuth();
+  const previewUser = useMemo(() => (preview ? ({ uid: preview.uid ?? "preview" } as AuthUser) : null), [preview]);
+  const user = previewUser ?? auth.user;
+  const profile = preview ? { name: preview.players.find((p) => p.uid === preview.uid)?.name ?? "Player" } : auth.profile;
+  const loading = preview ? false : auth.loading;
+  const router = useRouter();
+  const uid = user?.uid ?? "";
+  const name = profile?.name || user?.displayName || user?.email?.split("@")[0] || "Player";
+
+  const [game, setGame] = useState<LiveGame | null>(null);
+  const [notFound, setNotFound] = useState(false);
+  const [me, setMe] = useState<LivePlayer | null>(null);
+  const [meLoaded, setMeLoaded] = useState(false);
+  const [players, setPlayers] = useState<LivePlayer[]>([]);
+  const [avatar, setAvatar] = useState(0);
+  const [picking, setPicking] = useState(false);
+  const [joining, setJoining] = useState(false);
+  const [joinError, setJoinError] = useState("");
+  /** my answer to the current question */
+  const [mine, setMine] = useState<{ q: number; choice: number; ms: number | null } | null>(null);
+  const [sendError, setSendError] = useState("");
+
+  useEffect(() => {
+    if (!loading && !user && !preview) router.replace("/");
+  }, [loading, user, router, preview]);
+
+  // preview: fixed data, no database
+  useEffect(() => {
+    if (!preview) return;
+    setGame(preview.game);
+    setPlayers(preview.players);
+    const m = preview.players.find((p) => p.uid === preview.uid) ?? null;
+    setMe(m);
+    setMeLoaded(true);
+    if (m) setAvatar(m.avatar);
+    setMine(preview.mine ?? null);
+    if (preview.podiumWaited) setPodiumAt(1);
+  }, [preview]);
+  useEffect(() => {
+    if (uid) setAvatar(hashAvatar(uid));
+  }, [uid]);
+
+  /* ---------------- live data ---------------- */
+  useEffect(() => {
+    if (!uid || preview) return;
+    return onSnapshot(
+      gameRef(gameId),
+      (s) => {
+        const g = readGame(s);
+        setNotFound(!g);
+        setGame(g);
+      },
+      () => setNotFound(true),
+    );
+  }, [gameId, uid, preview]);
+
+  useEffect(() => {
+    if (!uid || preview) return;
+    return onSnapshot(
+      playerRef(gameId, uid),
+      (s) => {
+        setMe(s.exists() ? (s.data() as LivePlayer) : null);
+        setMeLoaded(true);
+        if (s.exists()) setAvatar((s.data() as LivePlayer).avatar);
+      },
+      () => setMeLoaded(true),
+    );
+  }, [gameId, uid, preview]);
+
+  useEffect(() => {
+    if (!uid || !me || preview) return;
+    return onSnapshot(playersCol(gameId), (s) => setPlayers(s.docs.map((d) => d.data() as LivePlayer)));
+  }, [gameId, uid, !!me]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const status = game?.status;
+  const cur = game?.current ?? -1;
+
+  // came back after a refresh during a question: was it already answered?
+  useEffect(() => {
+    if (!uid || preview || status !== "question" || cur < 0 || mine?.q === cur) return;
+    getDoc(doc(db, "liveGames", gameId, "answers", `${cur}_${uid}`))
+      .then((s) => {
+        if (s.exists()) setMine({ q: cur, choice: (s.data() as { choice: number }).choice, ms: null });
+      })
+      .catch(() => {});
+  }, [gameId, uid, status, cur]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // local question clock
+  const [t0, setT0] = useState<number | null>(null);
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (status === "question") {
+      setT0(Date.now());
+      setNow(Date.now());
+      setSendError("");
+    } else setT0(null);
+  }, [status, cur]);
+  useEffect(() => {
+    if (status !== "question" && status !== "podium") return;
+    const t = setInterval(() => setNow(Date.now()), 100);
+    return () => clearInterval(t);
+  }, [status]);
+
+  // podium suspense clock
+  const [podiumAt, setPodiumAt] = useState<number | null>(null);
+  useEffect(() => {
+    if (status === "podium" && !preview) setPodiumAt((p) => p ?? Date.now());
+  }, [status, preview]);
+
+  // a little buzz for the result
+  useEffect(() => {
+    if (status !== "reveal" || !me) return;
+    if (me.lastCorrect) vibrate([40, 40, 60]);
+    else vibrate(160);
+  }, [status, cur]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const qTime = game?.q?.time ?? 20;
+  const remaining = t0 ? Math.max(0, qTime - (now - t0) / 1000) : qTime;
+  const answeredNow = mine?.q === cur;
+
+  const answer = async (choice: number) => {
+    if (!game || preview || status !== "question" || answeredNow || remaining <= 0) return;
+    const ms = t0 ? Date.now() - t0 : null;
+    setMine({ q: cur, choice, ms });
+    vibrate(30);
+    try {
+      await sendLiveAnswer(gameId, cur, uid, choice);
+    } catch (e) {
+      console.error(e);
+      setSendError("Your answer did not reach the game. Check your connection.");
+      setMine(null);
+    }
+  };
+
+  const join = async () => {
+    setJoining(true);
+    setJoinError("");
+    try {
+      await joinLiveGame(gameId, uid, name, avatar);
+      setPicking(false);
+      vibrate(30);
+    } catch (e) {
+      console.error(e);
+      setJoinError("Could not join this game. It may be for another batch, or it has ended.");
+    } finally {
+      setJoining(false);
+    }
+  };
+
+  const order = useMemo(() => ranked(players), [players]);
+  const ahead = me?.rank && me.rank > 1 ? players.find((p) => p.rank === me.rank! - 1) : undefined;
+
+  /* ---------------- render ---------------- */
+
+  const shell = (children: React.ReactNode, tone: "navy" | "win" | "lose" | "neutral" = "navy") => (
+    <div className="relative isolate flex min-h-dvh flex-col text-white">
+      <ArenaBackground tone={tone} />
+      <header className="flex items-center gap-3 px-4 py-3">
+        <Link href="/dashboard/activities" className="rounded-full p-2 text-white/70 hover:bg-white/10 hover:text-white" aria-label="Back to Activities">
+          <ArrowLeft className="h-5 w-5" />
+        </Link>
+        <ArenaLogo size="sm" />
+        {game?.open && <LivePill />}
+        {me && (
+          <span className="ml-auto flex items-center gap-2 rounded-full bg-white/10 py-1 pl-1 pr-3 text-sm font-bold">
+            <Avatar id={me.avatar} size={26} bob={false} />
+            <span className="max-w-[8rem] truncate">{name.split(" ")[0]}</span>
+            <span className="font-mono text-amber-300">{(me.score ?? 0).toLocaleString()}</span>
+          </span>
+        )}
+      </header>
+      <main className="flex flex-1 flex-col px-4 pb-6">{children}</main>
+    </div>
+  );
+
+  if (loading || (!game && !notFound) || (game && !meLoaded)) {
+    return shell(
+      <div className="flex flex-1 items-center justify-center">
+        <Loader2 className="h-9 w-9 animate-spin text-[#f7861e]" />
+      </div>,
+    );
+  }
+  if (!game) {
+    return shell(
+      <Center>
+        <p className="text-xl font-bold">This game is not available.</p>
+        <BackButton />
+      </Center>,
+    );
+  }
+
+  /* ----- join ----- */
+  if (!me || picking) {
+    if (game.status === "ended" || game.status === "podium") {
+      return shell(
+        <Center>
+          <p className="text-xl font-bold">This game has finished.</p>
+          <BackButton />
+        </Center>,
+      );
+    }
+    return shell(
+      <div className="mx-auto flex w-full max-w-lg flex-1 flex-col gap-5 pt-2">
+        <div className="text-center">
+          <p className="text-xs font-bold uppercase tracking-[0.25em] text-[#f7861e]">{game.lesson}</p>
+          <h1 className="mt-1 font-headline text-3xl font-black">{game.title}</h1>
+        </div>
+        <div className="flex flex-col items-center">
+          <motion.div key={avatar} initial={{ scale: 0.6, rotate: -10 }} animate={{ scale: 1, rotate: 0 }} transition={{ type: "spring", stiffness: 380, damping: 14 }}>
+            <Avatar id={avatar} size={120} />
+          </motion.div>
+          <p className="mt-1 font-headline text-2xl font-black">{name}</p>
+          <p className="text-sm text-white/60">Agent {AVATAR_NAMES[avatar]}</p>
+        </div>
+        <div>
+          <p className="mb-2 text-center text-sm font-bold uppercase tracking-wider text-white/70">Pick your agent</p>
+          <div className="grid grid-cols-4 gap-2 sm:grid-cols-6">
+            {Array.from({ length: AVATAR_COUNT }, (_, i) => (
+              <motion.button
+                key={i}
+                whileTap={{ scale: 0.9 }}
+                onClick={() => setAvatar(i)}
+                className={`flex flex-col items-center rounded-2xl border-2 p-1.5 transition-colors ${i === avatar ? "border-[#f7861e] bg-white/15" : "border-transparent bg-white/5 hover:bg-white/10"}`}
+                aria-label={`Agent ${AVATAR_NAMES[i]}`}
+              >
+                <Avatar id={i} size={48} bob={false} />
+              </motion.button>
+            ))}
+          </div>
+        </div>
+        {joinError && <p className="rounded-xl bg-rose-500/20 p-3 text-center text-sm font-semibold text-rose-200">{joinError}</p>}
+        <motion.button
+          whileTap={{ scale: 0.97 }}
+          onClick={join}
+          disabled={joining}
+          className="mt-auto inline-flex items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-[#f7861e] to-amber-400 py-4 text-xl font-black text-[#0d1338] shadow-xl shadow-orange-500/30"
+        >
+          {joining ? <Loader2 className="h-6 w-6 animate-spin" /> : null} {me ? "Save" : "Join the arena"}
+        </motion.button>
+      </div>,
+    );
+  }
+
+  /* ----- lobby ----- */
+  if (status === "lobby") {
+    return shell(
+      <Center>
+        <motion.div initial={{ scale: 0 }} animate={{ scale: 1 }} transition={{ type: "spring", stiffness: 300, damping: 14 }}>
+          <Avatar id={me.avatar} size={140} />
+        </motion.div>
+        <h1 className="font-headline text-4xl font-black">You&apos;re in!</h1>
+        <p className="text-lg text-white/80">Look at the big screen — the game starts soon.</p>
+        <div className="flex items-center gap-2 text-white/70">
+          {[0, 1, 2].map((i) => (
+            <motion.span key={i} className="h-2.5 w-2.5 rounded-full bg-[#f7861e]" animate={{ y: [0, -8, 0] }} transition={{ duration: 0.8, repeat: Infinity, delay: i * 0.15 }} />
+          ))}
+          <span className="ml-1 text-sm">{players.length} in the arena</span>
+        </div>
+        <button onClick={() => setPicking(true)} className="rounded-xl bg-white/10 px-4 py-2 text-sm font-semibold hover:bg-white/20">
+          Change agent
+        </button>
+      </Center>,
+    );
+  }
+
+  /* ----- get ready ----- */
+  if (status === "intro" && game.intro) {
+    return shell(
+      <Center>
+        <p className="text-sm font-bold uppercase tracking-[0.3em] text-[#f7861e]">Get ready</p>
+        <motion.p key={cur} initial={{ scale: 0.4, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} transition={{ type: "spring", stiffness: 240, damping: 13 }} className="font-headline text-8xl font-black">
+          {game.intro.n}
+          <span className="text-3xl text-white/50"> / {game.total}</span>
+        </motion.p>
+        <p className="rounded-full bg-white/10 px-4 py-1.5 font-semibold">{game.intro.topic}</p>
+        {game.intro.double && (
+          <motion.div animate={{ scale: [1, 1.08, 1] }} transition={{ duration: 0.8, repeat: Infinity }} className="inline-flex items-center gap-2 rounded-2xl bg-gradient-to-r from-yellow-300 to-amber-500 px-5 py-2 text-2xl font-black text-[#0d1338]">
+            <Zap className="h-6 w-6 fill-current" /> Double points!
+          </motion.div>
+        )}
+      </Center>,
+    );
+  }
+
+  /* ----- question ----- */
+  if (status === "question" && game.q) {
+    const q = game.q;
+    if (answeredNow && mine) {
+      const st = optStyle(q.options, mine.choice);
+      const Icon = st.icon;
+      return shell(
+        <Center>
+          <div className="relative">
+            {[0, 1, 2].map((i) => (
+              <motion.span key={i} className="absolute inset-0 rounded-full" style={{ border: `3px solid ${st.hex}` }} animate={{ scale: [1, 2.2], opacity: [0.7, 0] }} transition={{ duration: 1.8, repeat: Infinity, delay: i * 0.6 }} />
+            ))}
+            <motion.div initial={{ scale: 0 }} animate={{ scale: 1 }} transition={{ type: "spring", stiffness: 380, damping: 14 }} className={`relative flex h-32 w-32 items-center justify-center rounded-full bg-gradient-to-br ${st.grad} shadow-2xl`}>
+              <Icon className="h-14 w-14" strokeWidth={2.5} />
+            </motion.div>
+          </div>
+          <h2 className="font-headline text-3xl font-black">Answer locked in!</h2>
+          <p className="max-w-xs text-center text-white/80">&ldquo;{q.options[mine.choice]}&rdquo;</p>
+          {mine.ms !== null && (
+            <p className="inline-flex items-center gap-1.5 rounded-full bg-white/10 px-3 py-1 font-mono text-sm font-bold">
+              <Zap className="h-4 w-4 text-amber-300" /> {(mine.ms / 1000).toFixed(1)} s
+            </p>
+          )}
+          <p className="text-sm text-white/60">Waiting for the others…</p>
+        </Center>,
+      );
+    }
+    if (remaining <= 0) {
+      return shell(
+        <Center>
+          <motion.div initial={{ rotate: -20, scale: 0 }} animate={{ rotate: 0, scale: 1 }}>
+            <Clock className="h-24 w-24 text-white/80" />
+          </motion.div>
+          <h2 className="font-headline text-4xl font-black">Time&apos;s up!</h2>
+          <p className="text-white/70">The answer is on its way…</p>
+        </Center>,
+        "neutral",
+      );
+    }
+    const urgent = remaining <= 5;
+    return shell(
+      <div className="mx-auto flex w-full max-w-3xl flex-1 flex-col gap-3">
+        <div className="flex items-center gap-3">
+          <span className="text-xs font-bold uppercase tracking-wider text-white/70">
+            {cur + 1}/{game.total}
+          </span>
+          <div className="h-3 flex-1 overflow-hidden rounded-full bg-white/15">
+            <div className={`h-full rounded-full ${urgent ? "bg-rose-500" : "bg-[#f7861e]"}`} style={{ width: `${(remaining / qTime) * 100}%`, transition: "width 0.1s linear" }} />
+          </div>
+          <span className={`w-8 text-right font-headline text-2xl font-black tabular-nums ${urgent ? "text-rose-300" : ""}`}>{Math.ceil(remaining)}</span>
+        </div>
+        {q.double && <p className="text-center text-sm font-black text-amber-300">⚡ DOUBLE POINTS</p>}
+        <motion.h2 initial={{ opacity: 0, y: -10 }} animate={{ opacity: 1, y: 0 }} className="rounded-2xl bg-white px-4 py-4 text-center font-headline text-xl font-black leading-snug text-[#0d1338] shadow-xl sm:text-2xl">
+          {q.text}
+        </motion.h2>
+        {sendError && <p className="rounded-xl bg-rose-500/20 p-2 text-center text-sm font-semibold text-rose-200">{sendError}</p>}
+        <div className={`grid flex-1 gap-3 ${q.options.length === 2 ? "grid-cols-2" : "grid-cols-1 sm:grid-cols-2"}`}>
+          {q.options.map((o, i) => {
+            const st = optStyle(q.options, i);
+            const Icon = st.icon;
+            return (
+              <motion.button
+                key={i}
+                initial={{ opacity: 0, y: 20, scale: 0.95 }}
+                animate={{ opacity: 1, y: 0, scale: 1 }}
+                transition={{ delay: i * 0.06, type: "spring", stiffness: 300, damping: 22 }}
+                whileTap={{ scale: 0.94 }}
+                onClick={() => void answer(i)}
+                className={`flex min-h-[5.5rem] items-center gap-3 rounded-2xl bg-gradient-to-br px-4 py-4 text-left shadow-lg ${st.grad} ${q.options.length === 2 ? "flex-col justify-center text-center" : ""}`}
+              >
+                <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-white/20">
+                  <Icon className="h-6 w-6" strokeWidth={2.5} />
+                </span>
+                <span className="text-lg font-bold leading-snug">{o}</span>
+              </motion.button>
+            );
+          })}
+        </div>
+      </div>,
+    );
+  }
+
+  /* ----- result of the question ----- */
+  if (status === "reveal" && game.reveal && game.q) {
+    const right = me.lastCorrect === true;
+    const none = !me.lastAnswered;
+    const tone = right ? "win" : none ? "neutral" : "lose";
+    return shell(
+      <Center>
+        {right && <Confetti count={45} spread={500} height={520} />}
+        <motion.div
+          initial={{ scale: 0, rotate: right ? -30 : 0 }}
+          animate={right ? { scale: [0, 1.25, 1], rotate: 0 } : { scale: 1, x: none ? 0 : [0, -12, 12, -8, 8, 0] }}
+          transition={{ duration: 0.6 }}
+          className={`flex h-28 w-28 items-center justify-center rounded-full ${right ? "bg-white text-emerald-600" : none ? "bg-white/15 text-white" : "bg-white text-rose-600"} shadow-2xl`}
+        >
+          {right ? <Check className="h-16 w-16" strokeWidth={4} /> : none ? <Clock className="h-14 w-14" /> : <X className="h-16 w-16" strokeWidth={4} />}
+        </motion.div>
+        <h2 className="font-headline text-5xl font-black">{right ? "Correct!" : none ? "No answer" : "Not quite"}</h2>
+        {right ? (
+          <>
+            <p className="font-headline text-4xl font-black text-amber-200">
+              +<CountUp to={me.lastPoints ?? 0} duration={1} />
+            </p>
+            {(me.streak ?? 0) >= 2 && (
+              <motion.p initial={{ scale: 0 }} animate={{ scale: 1 }} transition={{ delay: 0.4, type: "spring" }} className="inline-flex items-center gap-1.5 rounded-full bg-orange-500/30 px-4 py-1.5 font-bold text-orange-100">
+                <Flame className="h-5 w-5 fill-current" /> {me.streak} in a row · +{me.lastBonus ?? 0} bonus
+              </motion.p>
+            )}
+          </>
+        ) : (
+          <p className="max-w-sm text-center text-lg text-white/90">
+            The answer was <b>&ldquo;{game.q.options[game.reveal.correct]}&rdquo;</b>
+          </p>
+        )}
+        <RankLine me={me} ahead={ahead} total={players.length} />
+      </Center>,
+      tone,
+    );
+  }
+
+  /* ----- leaderboard ----- */
+  if (status === "leaderboard") {
+    const delta = (me.prevRank ?? 0) - (me.rank ?? 0);
+    return shell(
+      <Center>
+        <p className="text-sm font-bold uppercase tracking-[0.3em] text-[#f7861e]">Your rank</p>
+        <motion.p key={me.rank} initial={{ scale: 0.4, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} transition={{ type: "spring", stiffness: 220, damping: 12 }} className="font-headline text-8xl font-black">
+          {me.rank ? ordinal(me.rank) : "—"}
+        </motion.p>
+        {delta !== 0 && (
+          <motion.p initial={{ y: 10, opacity: 0 }} animate={{ y: 0, opacity: 1 }} transition={{ delay: 0.3 }} className={`text-2xl font-black ${delta > 0 ? "text-emerald-300" : "text-rose-300"}`}>
+            {delta > 0 ? `▲ up ${delta}` : `▼ down ${-delta}`}
+          </motion.p>
+        )}
+        <p className="font-mono text-2xl font-bold text-amber-200">{(me.score ?? 0).toLocaleString()} pts</p>
+        <div className="mt-2 w-full max-w-sm space-y-1.5">
+          {order.slice(0, 3).map((p, i) => (
+            <div key={p.uid} className={`flex items-center gap-2 rounded-xl px-3 py-2 ${p.uid === uid ? "bg-[#f7861e]/30 ring-1 ring-[#f7861e]" : "bg-white/10"}`}>
+              <span className="w-6 font-black">{i + 1}</span>
+              <Avatar id={p.avatar} size={30} bob={false} />
+              <span className="flex-1 truncate text-left font-semibold">{p.name}</span>
+              <span className="font-mono font-bold">{(p.score ?? 0).toLocaleString()}</span>
+            </div>
+          ))}
+        </div>
+      </Center>,
+    );
+  }
+
+  /* ----- podium (wait for the big screen) ----- */
+  if (status === "podium" && podiumAt && now - podiumAt < PODIUM_SUSPENSE_MS) {
+    return shell(
+      <Center>
+        <motion.div animate={{ rotate: [-6, 6, -6] }} transition={{ duration: 0.35, repeat: Infinity }}>
+          <Trophy className="h-24 w-24 text-amber-300" />
+        </motion.div>
+        <h2 className="font-headline text-4xl font-black">Eyes on the big screen!</h2>
+        <p className="text-white/70">The podium is being revealed… 🥁</p>
+      </Center>,
+    );
+  }
+
+  /* ----- final place ----- */
+  if (status === "podium" || status === "ended") {
+    const place = me.rank ?? order.findIndex((p) => p.uid === uid) + 1;
+    const top3 = place >= 1 && place <= 3;
+    const avgMs = me.correct ? (me.totalMs ?? 0) / me.correct : 0;
+    return shell(
+      <Center>
+        {top3 && <Confetti count={90} spread={700} height={700} />}
+        {top3 ? <Medal place={place} /> : <Avatar id={me.avatar} size={120} mood="happy" />}
+        <h2 className="font-headline text-5xl font-black">{top3 ? `${ordinal(place)} place!` : `You finished ${ordinal(place)}`}</h2>
+        <p className="text-white/70">{top3 ? (place === 1 ? "Champion of the arena 👑" : "On the podium — amazing!") : `out of ${players.length} players. Great effort!`}</p>
+        <div className="grid w-full max-w-md grid-cols-2 gap-2 sm:grid-cols-4">
+          <Stat label="Score" value={<CountUp to={me.score ?? 0} duration={1.4} />} />
+          <Stat label="Correct" value={`${me.correct ?? 0}/${game.total}`} />
+          <Stat label="Best streak" value={me.bestStreak ?? 0} />
+          <Stat label="Avg speed" value={avgMs ? `${(avgMs / 1000).toFixed(1)}s` : "—"} />
+        </div>
+        <BackButton />
+      </Center>,
+      top3 ? "win" : "navy",
+    );
+  }
+
+  return shell(
+    <Center>
+      <Loader2 className="h-9 w-9 animate-spin text-[#f7861e]" />
+    </Center>,
+  );
+}
+
+/* =================================================================== pieces */
+
+function Center({ children }: { children: React.ReactNode }) {
+  return <div className="relative mx-auto flex w-full max-w-xl flex-1 flex-col items-center justify-center gap-4 text-center">{children}</div>;
+}
+
+function BackButton() {
+  return (
+    <Link href="/dashboard/activities" className="mt-2 inline-flex items-center gap-2 rounded-2xl bg-white/15 px-5 py-3 font-bold hover:bg-white/25">
+      <ArrowLeft className="h-5 w-5" /> Back to Activities
+    </Link>
+  );
+}
+
+function Stat({ label, value }: { label: string; value: React.ReactNode }) {
+  return (
+    <div className="rounded-2xl bg-white/10 px-3 py-2.5 ring-1 ring-white/10">
+      <div className="font-headline text-2xl font-black">{value}</div>
+      <div className="text-[11px] font-semibold uppercase tracking-wider text-white/60">{label}</div>
+    </div>
+  );
+}
+
+function RankLine({ me, ahead, total }: { me: LivePlayer; ahead?: LivePlayer; total: number }) {
+  if (!me.rank) return null;
+  return (
+    <motion.div initial={{ y: 20, opacity: 0 }} animate={{ y: 0, opacity: 1 }} transition={{ delay: 0.5 }} className="mt-2 rounded-2xl bg-black/20 px-5 py-3 ring-1 ring-white/10">
+      {me.rank === 1 ? (
+        <p className="text-lg font-black">👑 You&apos;re in the lead!</p>
+      ) : (
+        <p className="text-lg font-bold">
+          You&apos;re <span className="font-black">{ordinal(me.rank)}</span> of {total}
+          {ahead && (
+            <span className="block text-sm font-semibold text-white/75">
+              {Math.max(0, (ahead.score ?? 0) - (me.score ?? 0)).toLocaleString()} points behind {ahead.name.split(" ")[0]}
+            </span>
+          )}
+        </p>
+      )}
+    </motion.div>
+  );
+}
+
+/** gold / silver / bronze medal that drops in and swings */
+function Medal({ place }: { place: number }) {
+  const g = place === 1 ? ["#fde68a", "#f59e0b", "#b45309"] : place === 2 ? ["#f1f5f9", "#94a3b8", "#475569"] : ["#fed7aa", "#ea580c", "#7c2d12"];
+  return (
+    <motion.div initial={{ y: -300, rotate: -25 }} animate={{ y: 0, rotate: [-25, 14, -8, 4, 0] }} transition={{ y: { type: "spring", stiffness: 200, damping: 12 }, rotate: { duration: 1.6 } }} style={{ transformOrigin: "50% 0%" }}>
+      <svg width="140" height="190" viewBox="0 0 140 190">
+        <defs>
+          <linearGradient id={`medal-${place}`} x1="0" y1="0" x2="1" y2="1">
+            <stop offset="0%" stopColor={g[0]} />
+            <stop offset="55%" stopColor={g[1]} />
+            <stop offset="100%" stopColor={g[2]} />
+          </linearGradient>
+        </defs>
+        <path d="M40 0 L70 70 L56 78 L22 0 Z" fill="#1d4ed8" />
+        <path d="M100 0 L70 70 L84 78 L118 0 Z" fill="#f7861e" />
+        <circle cx="70" cy="122" r="56" fill={`url(#medal-${place})`} stroke={g[2]} strokeWidth="5" />
+        <circle cx="70" cy="122" r="42" fill="none" stroke="white" strokeOpacity="0.45" strokeWidth="3" strokeDasharray="4 6" />
+        <text x="70" y="140" textAnchor="middle" fontSize="54" fontWeight="900" fill="white" style={{ fontFamily: "PT Sans, sans-serif" }}>
+          {place}
+        </text>
+        <path d="M44 96 Q56 84 72 82" stroke="white" strokeOpacity="0.55" strokeWidth="5" strokeLinecap="round" fill="none" />
+      </svg>
+    </motion.div>
+  );
+}

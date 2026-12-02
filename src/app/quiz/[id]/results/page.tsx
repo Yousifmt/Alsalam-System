@@ -52,27 +52,10 @@ import {
   getLatestPracticeAttempt,
 } from "@/services/quiz-service";
 import { submitQuizAppeal } from "@/services/quiz-appeal-service";
+import { ScoreReveal, type ScoreStatus } from "@/components/quiz/score-reveal";
 /* ========================= Score Meta + Thresholds ========================= */
 
 type ScoreMode = "percent" | "comptia900";
-type ScoreStatus = "pass" | "warn" | "fail";
-
-type GradStops = { from: string; mid: string; to: string };
-
-function getGradStops(status: ScoreStatus): GradStops {
-  if (status === "pass")
-    return { from: "#22c55e", mid: "#16a34a", to: "#22c55e" };
-  if (status === "warn")
-    return { from: "#f59e0b", mid: "#facc15", to: "#eab308" };
-  return { from: "#ef4444", mid: "#f97316", to: "#dc2626" };
-}
-
-function getTextGradientStyle(status: ScoreStatus) {
-  const g = getGradStops(status);
-  return {
-    backgroundImage: `linear-gradient(90deg,${g.from} 0%,${g.mid} 60%,${g.to} 100%)`,
-  } as const;
-}
 
 function computeScoreMeta(
   latestScore: number,
@@ -173,93 +156,6 @@ function updateResultAppealInResult(
     ...result,
     appeals: [...(result.appeals ?? []), appeal],
   };
-}
-
-/* ========================= Pro Gauge ========================= */
-
-function GradeGauge({
-  value,
-  mode,
-  status,
-  minOverride,
-}: {
-  value: number;
-  mode: ScoreMode;
-  status: ScoreStatus;
-  minOverride?: number;
-}) {
-  const min = typeof minOverride === "number" ? minOverride : 0;
-  const max = mode === "comptia900" ? 900 : 100;
-  const clamped = Math.min(max, Math.max(min, value));
-  const progress = (clamped - min) / Math.max(1, max - min);
-
-  const cx = 150;
-  const cy = 150;
-  const r = 110;
-  const strokeW = 18;
-  const d = `M ${cx - r} ${cy} A ${r} ${r} 0 0 1 ${cx + r} ${cy}`;
-
-  const grad = getGradStops(status);
-
-  return (
-    <div className="mx-auto w-[380px] max-w-full">
-      <svg viewBox="0 0 300 210" className="w-full h-auto">
-        <defs>
-          <linearGradient
-            id="arcGrad"
-            x1="0"
-            y1="0"
-            x2="300"
-            y2="0"
-            gradientUnits="userSpaceOnUse"
-          >
-            <stop offset="0%" stopColor={grad.from} />
-            <stop offset="60%" stopColor={grad.mid} />
-            <stop offset="100%" stopColor={grad.to} />
-          </linearGradient>
-        </defs>
-
-        <path
-          d={d}
-          fill="none"
-          stroke="hsl(var(--muted))"
-          strokeWidth={strokeW}
-          strokeLinecap="round"
-          pathLength={100}
-          opacity={0.45}
-        />
-
-        <path
-          d={d}
-          fill="none"
-          stroke="url(#arcGrad)"
-          strokeWidth={strokeW}
-          strokeLinecap="round"
-          pathLength={100}
-          strokeDasharray={`${progress * 100} 100`}
-        />
-
-        <text
-          x={cx - r}
-          y={195}
-          textAnchor="middle"
-          className="fill-muted-foreground"
-          style={{ fontSize: 14 }}
-        >
-          {min}
-        </text>
-        <text
-          x={cx + r}
-          y={195}
-          textAnchor="middle"
-          className="fill-muted-foreground"
-          style={{ fontSize: 14 }}
-        >
-          {max}
-        </text>
-      </svg>
-    </div>
-  );
 }
 
 /* ========================= Option Row ========================= */
@@ -579,16 +475,6 @@ export default function ResultsPage() {
     ? [...quiz.results].sort((a, b) => b.date - a.date)
     : [];
 
-  const labelColorClass =
-    scoreMeta.status === "pass"
-      ? "text-emerald-600 dark:text-emerald-400"
-      : "text-rose-600 dark:text-rose-400";
-
-  const gaugeValue =
-    scoreMeta.mode === "percent" ? scoreMeta.pct100 : scoreMeta.pts900;
-
-  const minOverride = 0;
-
   return (
     <div className="min-h-screen bg-secondary p-2 sm:p-4 md:p-8">
       <div className="max-w-4xl mx-auto">
@@ -618,60 +504,17 @@ export default function ResultsPage() {
               </Alert>
             )}
 
-            <div className="p-4 bg-background rounded-2xl border shadow-sm sm:p-8">
-              <div className="mx-auto max-w-[520px] text-center">
-                <div className="relative mx-auto w-[380px] max-w-full">
-                  <GradeGauge
-                    value={gaugeValue}
-                    mode={scoreMeta.mode}
-                    status={scoreMeta.status}
-                    minOverride={minOverride}
-                  />
-
-                  <div className="absolute left-1/2 top-[56%] -translate-x-1/2 -translate-y-1/2 w-full px-6">
-                    <div className="mx-auto w-full max-w-[260px] text-center">
-                      <div className="pt-16">
-                        <div
-                          className="relative inline-block bg-clip-text text-transparent"
-                          style={getTextGradientStyle(scoreMeta.status)}
-                        >
-                          <span
-                            className="font-extrabold tracking-tight"
-                            style={{ fontSize: "100px", lineHeight: "0.95" }}
-                          >
-                            {scoreMeta.main}
-                          </span>
-
-                          {scoreMeta.suffix ? (
-                            <span
-                              className="absolute font-extrabold"
-                              style={{
-                                fontSize: "20px",
-                                lineHeight: "1",
-                                right: "-12px",
-                                bottom: "10px",
-                              }}
-                            >
-                              {scoreMeta.suffix}
-                            </span>
-                          ) : null}
-                        </div>
-                      </div>
-
-                      <div className="mt-3">
-                        <p className={`text-lg font-semibold ${labelColorClass}`}>
-                          {scoreMeta.labelText}
-                        </p>
-                        <p className="mt-1 text-sm text-muted-foreground">
-                          {scoreMeta.subtitle}
-                        </p>
-                      </div>
-                    </div>
-                  </div>
-                </div>
-
-                <p className="mt-6 text-muted-foreground">{scoreMeta.detail}</p>
-              </div>
+            <div className="overflow-hidden p-4 bg-background rounded-2xl border shadow-sm sm:p-8">
+              <ScoreReveal
+                key={latestResult.date}
+                value={scoreMeta.mode === "percent" ? scoreMeta.pct100 : scoreMeta.pts900}
+                max={scoreMeta.mode === "comptia900" ? 900 : 100}
+                suffix={scoreMeta.suffix}
+                status={scoreMeta.status}
+                label={scoreMeta.labelText}
+                subtitle={scoreMeta.subtitle}
+                detail={scoreMeta.detail}
+              />
             </div>
 
             <Accordion
