@@ -4,18 +4,34 @@
 
 import { useEffect, useMemo } from "react";
 import { animate, motion, useMotionValue, useTransform } from "framer-motion";
-import { Check, Fingerprint, Lock, Shield, X, Zap, type LucideIcon } from "lucide-react";
+import { Check, X } from "lucide-react";
+import type { ComponentType } from "react";
 
 /* ---------------------------------------------------------------- answer styles */
 
-export type OptStyle = { grad: string; hex: string; icon: LucideIcon; ring: string };
+type IconLike = ComponentType<{ className?: string; strokeWidth?: string | number }>;
+export type OptStyle = { grad: string; hex: string; icon: IconLike; ring: string };
 
-/** four answers: our own security set (shield · lock · bolt · fingerprint) */
+/** a letter drawn like an icon, so it scales with whatever box it is given */
+function letterIcon(letter: string): IconLike {
+  function LetterIcon({ className }: { className?: string; strokeWidth?: string | number }) {
+    return (
+      <svg viewBox="0 0 24 24" className={className} aria-hidden>
+        <text x="12" y="18" textAnchor="middle" fontSize="18" fontWeight="900" fill="currentColor" style={{ fontFamily: "PT Sans, sans-serif" }}>
+          {letter}
+        </text>
+      </svg>
+    );
+  }
+  return LetterIcon;
+}
+
+/** four answers: plain letters A–D (the user found picture icons confusing) */
 const FOUR: OptStyle[] = [
-  { grad: "from-orange-500 to-amber-500", hex: "#f97316", icon: Shield, ring: "ring-orange-300" },
-  { grad: "from-sky-500 to-cyan-500", hex: "#0ea5e9", icon: Lock, ring: "ring-sky-300" },
-  { grad: "from-emerald-500 to-teal-500", hex: "#10b981", icon: Zap, ring: "ring-emerald-300" },
-  { grad: "from-violet-500 to-fuchsia-500", hex: "#8b5cf6", icon: Fingerprint, ring: "ring-violet-300" },
+  { grad: "from-orange-500 to-amber-500", hex: "#f97316", icon: letterIcon("A"), ring: "ring-orange-300" },
+  { grad: "from-sky-500 to-cyan-500", hex: "#0ea5e9", icon: letterIcon("B"), ring: "ring-sky-300" },
+  { grad: "from-emerald-500 to-teal-500", hex: "#10b981", icon: letterIcon("C"), ring: "ring-emerald-300" },
+  { grad: "from-violet-500 to-fuchsia-500", hex: "#8b5cf6", icon: letterIcon("D"), ring: "ring-violet-300" },
 ];
 const TF: OptStyle[] = [
   { grad: "from-emerald-500 to-green-600", hex: "#10b981", icon: Check, ring: "ring-emerald-300" },

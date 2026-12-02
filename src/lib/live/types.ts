@@ -21,8 +21,9 @@ export type LiveStatus = "lobby" | "intro" | "question" | "reveal" | "leaderboar
  *  match   link each term to its meaning (pairs listed right; players get the meanings shuffled)
  *  sort    put each item into one of two groups
  *  blank   fill the gap: a sentence with "___" and words to choose from (answered like choice)
+ *  odd     odd one out: three belong together, tap the one that doesn't (answered like choice)
  */
-export type LiveKind = "choice" | "multi" | "order" | "slider" | "type" | "match" | "sort" | "blank";
+export type LiveKind = "choice" | "multi" | "order" | "slider" | "type" | "match" | "sort" | "blank" | "odd";
 
 interface QBase {
   text: string;
@@ -45,9 +46,10 @@ export type TypeQ = QBase & { kind: "type"; accept: string[]; answer: string; pl
 export type MatchQ = QBase & { kind: "match"; pairs: [string, string][] };
 export type SortQ = QBase & { kind: "sort"; groups: [string, string]; items: { text: string; group: 0 | 1 }[] };
 export type BlankQ = QBase & { kind: "blank"; options: string[]; correct: number };
+export type OddQ = QBase & { kind: "odd"; options: string[]; correct: number };
 
 /** a question in a set (host only: it holds the answer) */
-export type LiveQuestion = ChoiceQ | MultiQ | OrderQ | SliderQ | TypeQ | MatchQ | SortQ | BlankQ;
+export type LiveQuestion = ChoiceQ | MultiQ | OrderQ | SliderQ | TypeQ | MatchQ | SortQ | BlankQ | OddQ;
 
 export const kindOf = (q: { kind?: LiveKind } | null | undefined): LiveKind => q?.kind ?? "choice";
 
@@ -189,4 +191,5 @@ export const KIND_LABEL: Record<LiveKind, string> = {
   match: "Match up",
   sort: "Sort it",
   blank: "Fill the gap",
+  odd: "Odd one out",
 };

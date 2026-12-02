@@ -11,7 +11,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { motion } from "framer-motion";
 import { limit, onSnapshot, orderBy, query, where, type Timestamp } from "firebase/firestore";
-import { ArrowRight, History, Loader2, Play, Power, Radio, Timer, Trash2, Trophy, Users } from "lucide-react";
+import { ArrowRight, ChevronDown, History, Loader2, Play, Power, Radio, Timer, Trash2, Trophy, Users } from "lucide-react";
 
 import { useAuth } from "@/context/auth-context";
 import { useToast } from "@/hooks/use-toast";
@@ -69,6 +69,8 @@ export function LiveArenaPanel({ demo }: { demo?: PanelDemo } = {}) {
   const [showAll, setShowAll] = useState(false);
   const [confirm, setConfirm] = useState<Confirm | null>(null);
   const [working, setWorking] = useState(false);
+  /** closed until the admin opens it (it sits under the batch dashboard) */
+  const [expanded, setExpanded] = useState(false);
 
   useEffect(() => {
     if (demo) return;
@@ -168,136 +170,157 @@ export function LiveArenaPanel({ demo }: { demo?: PanelDemo } = {}) {
       <div aria-hidden className="pointer-events-none absolute -right-20 -top-24 h-72 w-72 rounded-full bg-[#f7861e]/25 blur-3xl" />
       <div aria-hidden className="pointer-events-none absolute -bottom-24 left-10 h-64 w-64 rounded-full bg-sky-500/20 blur-3xl" />
       <div className="relative flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <ArenaLogo />
+        <div className="min-w-0">
+          <div className="flex items-center gap-2">
+            <ArenaLogo />
+            {live.length > 0 && (
+              <span className="inline-flex items-center gap-1 rounded-full bg-rose-500 px-2 py-0.5 text-[11px] font-black">
+                <Radio className="h-3 w-3" /> {live.length} live
+              </span>
+            )}
+          </div>
           <p className="mt-1 text-sm text-white/70">A live, competitive quiz on the big screen. Students join from their Activities page — no codes.</p>
         </div>
-        <div className="grid gap-1 text-left">
-          <Label className="text-xs text-white/70">Open to</Label>
-          <Select value={target} onValueChange={setTarget}>
-            <SelectTrigger className="w-56 border-white/20 bg-white/10 text-white">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="all">All students</SelectItem>
-              {classes.map((c) => (
-                <SelectItem key={c.id} value={c.id}>
-                  {c.name}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        </div>
+        <button
+          onClick={() => setExpanded((v) => !v)}
+          aria-expanded={expanded}
+          className="inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-[#f7861e] to-amber-400 px-4 py-2 text-sm font-black text-[#0d1338] shadow-lg shadow-orange-500/20"
+        >
+          {expanded ? "Close" : "Open Live Arena"}
+          <ChevronDown className={`h-4 w-4 transition-transform ${expanded ? "rotate-180" : ""}`} />
+        </button>
       </div>
 
-      {/* one tile per lesson: a click opens the lobby */}
-      <div className="relative mt-5">
-        <p className="mb-2 text-xs font-bold uppercase tracking-wider text-white/60">Pick a lesson · 10 questions each</p>
-        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4">
-          {LIVE_SETS.map((s, i) => (
-            <motion.button
-              key={s.id}
-              whileHover={{ y: -2 }}
-              whileTap={{ scale: 0.98 }}
-              onClick={() => void open(s)}
-              disabled={!!opening}
-              title={s.blurb}
-              className="group flex items-center gap-3 rounded-2xl border border-white/10 bg-white/[0.06] p-3 text-left transition-colors hover:border-[#f7861e]/60 hover:bg-white/10 disabled:opacity-60"
-            >
-              <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-[#f7861e] to-amber-400 font-headline text-lg font-black text-[#0d1338]">
-                {opening === s.id ? <Loader2 className="h-5 w-5 animate-spin" /> : i + 1}
-              </span>
-              <span className="min-w-0 flex-1">
-                <span className="line-clamp-2 text-sm font-bold leading-snug">{s.lesson.split(" · ")[1] ?? s.title}</span>
-                <span className="mt-0.5 flex items-center gap-1 text-[11px] text-white/55">
-                  <Timer className="h-3 w-3" /> ~{totalTime(s)} min
-                </span>
-              </span>
-              <Play className="h-4 w-4 shrink-0 fill-current text-white/30 transition-colors group-hover:text-[#f7861e]" />
-            </motion.button>
-          ))}
-        </div>
-      </div>
-
-      <div className="relative mt-4 grid gap-3 lg:grid-cols-2">
-        {/* live now */}
-        <div className="flex flex-col rounded-2xl border border-white/10 bg-white/[0.04] p-4">
-          <div className="mb-2 flex min-h-[1.75rem] items-center gap-2">
-            <Radio className="h-4 w-4 text-rose-300" />
-            <p className="text-xs font-bold uppercase tracking-wider text-white/60">Live now</p>
-            {live.length > 0 && <span className="rounded-full bg-rose-500 px-2 py-0.5 text-[11px] font-black leading-none">{live.length}</span>}
-            {live.length > 1 && (
-              <button onClick={endAll} className="ml-auto inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-bold text-rose-200 hover:bg-rose-500/20">
-                <Power className="h-3.5 w-3.5" /> End all
-              </button>
-            )}
-          </div>
-          {live.length === 0 ? (
-            <div className="flex flex-1 flex-col items-center justify-center gap-1 py-4 text-center">
-              <p className="text-sm text-white/50">No live games. Students don&apos;t see a LIVE card.</p>
-            </div>
-          ) : (
-            <ul className="space-y-2">
-              {live.map((g) => (
-                <LiveRow key={g.id} g={g} demoCount={demo?.counts[g.id]} onEnd={() => endOne(g)} onDelete={() => deleteOne(g)} />
-              ))}
-            </ul>
-          )}
-        </div>
-
-        {/* history */}
-        <div className="rounded-2xl border border-white/10 bg-white/[0.04] p-4">
-          <div className="mb-2 flex min-h-[1.75rem] items-center gap-2">
-            <History className="h-4 w-4 text-white/50" />
-            <p className="text-xs font-bold uppercase tracking-wider text-white/60">History</p>
-            {past.length > 0 && (
-              <>
-                <span className="text-xs text-white/40">{past.length}</span>
-                <button onClick={clearAll} className="ml-auto inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-bold text-white/60 hover:bg-rose-500/20 hover:text-rose-200">
-                  <Trash2 className="h-3.5 w-3.5" /> Clear history
-                </button>
-              </>
-            )}
-          </div>
-          {past.length === 0 ? (
-            <p className="py-4 text-center text-sm text-white/50">Finished games and their results will appear here.</p>
-          ) : (
-            <>
-              <ul className="grid gap-1">
-                {(showAll ? past : past.slice(0, HISTORY_ROWS)).map((g) => (
-                  <li key={g.id} className="group flex items-center gap-1 rounded-xl hover:bg-white/10">
-                    <Link href={`/live/host/${g.id}`} className="flex min-w-0 flex-1 items-center gap-2 px-2 py-1.5" title="See the results">
-                      <Trophy className={`h-4 w-4 shrink-0 ${g.closedEarly ? "text-white/30" : "text-amber-300"}`} />
-                      <span className="min-w-0 flex-1">
-                        <span className="block truncate text-sm font-semibold">{name(g)}</span>
-                        <span className="block truncate text-[11px] text-white/50">
-                          {fmt(g)}
-                          {g.winner ? ` · 🏆 ${g.winner.name} (${g.winner.score.toLocaleString()})` : ""}
-                          {g.playerCount ? ` · ${g.playerCount} players` : ""}
-                          {g.closedEarly ? " · ended early" : ""}
-                        </span>
-                      </span>
-                    </Link>
-                    <button
-                      onClick={() => deleteOne(g)}
-                      className="mr-1 rounded-lg p-2 text-white/40 hover:bg-rose-500/20 hover:text-rose-200"
-                      aria-label={`Delete ${name(g)}`}
-                      title="Delete"
-                    >
-                      <Trash2 className="h-4 w-4" />
-                    </button>
-                  </li>
+      {expanded && (
+        <>
+          <div className="relative mt-5 flex flex-wrap items-center gap-2">
+            <Label className="text-xs text-white/70">Open to</Label>
+            <Select value={target} onValueChange={setTarget}>
+              <SelectTrigger className="w-56 border-white/20 bg-white/10 text-white">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">All students</SelectItem>
+                {classes.map((c) => (
+                  <SelectItem key={c.id} value={c.id}>
+                    {c.name}
+                  </SelectItem>
                 ))}
-              </ul>
-              {past.length > HISTORY_ROWS && (
-                <button onClick={() => setShowAll((v) => !v)} className="mt-2 text-xs font-bold text-white/60 hover:text-white">
-                  {showAll ? "Show less" : `Show all ${past.length}`}
-                </button>
+              </SelectContent>
+            </Select>
+          </div>
+
+          {/* one tile per lesson: a click opens the lobby */}
+          <div className="relative mt-4">
+            <p className="mb-2 text-xs font-bold uppercase tracking-wider text-white/60">Pick a lesson · 10 questions each</p>
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4">
+              {LIVE_SETS.map((s, i) => (
+                <motion.button
+                  key={s.id}
+                  whileHover={{ y: -2 }}
+                  whileTap={{ scale: 0.98 }}
+                  onClick={() => void open(s)}
+                  disabled={!!opening}
+                  title={s.blurb}
+                  className="group flex items-center gap-3 rounded-2xl border border-white/10 bg-white/[0.06] p-3 text-left transition-colors hover:border-[#f7861e]/60 hover:bg-white/10 disabled:opacity-60"
+                >
+                  <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-[#f7861e] to-amber-400 font-headline text-lg font-black text-[#0d1338]">
+                    {opening === s.id ? <Loader2 className="h-5 w-5 animate-spin" /> : i + 1}
+                  </span>
+                  <span className="min-w-0 flex-1">
+                    <span className="line-clamp-2 text-sm font-bold leading-snug">{s.lesson.split(" · ")[1] ?? s.title}</span>
+                    <span className="mt-0.5 flex items-center gap-1 text-[11px] text-white/55">
+                      <Timer className="h-3 w-3" /> ~{totalTime(s)} min
+                    </span>
+                  </span>
+                  <Play className="h-4 w-4 shrink-0 fill-current text-white/30 transition-colors group-hover:text-[#f7861e]" />
+                </motion.button>
+              ))}
+            </div>
+          </div>
+
+          <div className="relative mt-4 grid gap-3 lg:grid-cols-2">
+            {/* live now */}
+            <div className="flex flex-col rounded-2xl border border-white/10 bg-white/[0.04] p-4">
+              <div className="mb-2 flex min-h-[1.75rem] items-center gap-2">
+                <Radio className="h-4 w-4 text-rose-300" />
+                <p className="text-xs font-bold uppercase tracking-wider text-white/60">Live now</p>
+                {live.length > 0 && <span className="rounded-full bg-rose-500 px-2 py-0.5 text-[11px] font-black leading-none">{live.length}</span>}
+                {live.length > 1 && (
+                  <button onClick={endAll} className="ml-auto inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-bold text-rose-200 hover:bg-rose-500/20">
+                    <Power className="h-3.5 w-3.5" /> End all
+                  </button>
+                )}
+              </div>
+              {live.length === 0 ? (
+                <div className="flex flex-1 flex-col items-center justify-center gap-1 py-4 text-center">
+                  <p className="text-sm text-white/50">No live games. Students don&apos;t see a LIVE card.</p>
+                </div>
+              ) : (
+                <ul className="space-y-2">
+                  {live.map((g) => (
+                    <LiveRow key={g.id} g={g} demoCount={demo?.counts[g.id]} onEnd={() => endOne(g)} onDelete={() => deleteOne(g)} />
+                  ))}
+                </ul>
               )}
-            </>
-          )}
-        </div>
-      </div>
+            </div>
+
+            {/* history */}
+            <div className="rounded-2xl border border-white/10 bg-white/[0.04] p-4">
+              <div className="mb-2 flex min-h-[1.75rem] items-center gap-2">
+                <History className="h-4 w-4 text-white/50" />
+                <p className="text-xs font-bold uppercase tracking-wider text-white/60">History</p>
+                {past.length > 0 && (
+                  <>
+                    <span className="text-xs text-white/40">{past.length}</span>
+                    <button onClick={clearAll} className="ml-auto inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-bold text-white/60 hover:bg-rose-500/20 hover:text-rose-200">
+                      <Trash2 className="h-3.5 w-3.5" /> Clear history
+                    </button>
+                  </>
+                )}
+              </div>
+              {past.length === 0 ? (
+                <p className="py-4 text-center text-sm text-white/50">Finished games and their results will appear here.</p>
+              ) : (
+                <>
+                  <ul className="grid gap-1">
+                    {(showAll ? past : past.slice(0, HISTORY_ROWS)).map((g) => (
+                      <li key={g.id} className="group flex items-center gap-1 rounded-xl hover:bg-white/10">
+                        <Link href={`/live/host/${g.id}`} className="flex min-w-0 flex-1 items-center gap-2 px-2 py-1.5" title="See the results">
+                          <Trophy className={`h-4 w-4 shrink-0 ${g.closedEarly ? "text-white/30" : "text-amber-300"}`} />
+                          <span className="min-w-0 flex-1">
+                            <span className="block truncate text-sm font-semibold">{name(g)}</span>
+                            <span className="block truncate text-[11px] text-white/50">
+                              {fmt(g)}
+                              {g.winner ? ` · 🏆 ${g.winner.name} (${g.winner.score.toLocaleString()})` : ""}
+                              {g.playerCount ? ` · ${g.playerCount} players` : ""}
+                              {g.closedEarly ? " · ended early" : ""}
+                            </span>
+                          </span>
+                        </Link>
+                        <button
+                          onClick={() => deleteOne(g)}
+                          className="mr-1 rounded-lg p-2 text-white/40 hover:bg-rose-500/20 hover:text-rose-200"
+                          aria-label={`Delete ${name(g)}`}
+                          title="Delete"
+                        >
+                          <Trash2 className="h-4 w-4" />
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                  {past.length > HISTORY_ROWS && (
+                    <button onClick={() => setShowAll((v) => !v)} className="mt-2 text-xs font-bold text-white/60 hover:text-white">
+                      {showAll ? "Show less" : `Show all ${past.length}`}
+                    </button>
+                  )}
+                </>
+              )}
+            </div>
+          </div>
+
+        </>
+      )}
 
       <AlertDialog
         open={!!confirm}

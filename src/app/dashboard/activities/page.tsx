@@ -105,9 +105,11 @@ export default function ActivitiesPage() {
         }
       />
 
-      {isAdmin ? <LiveArenaPanel /> : <LiveGameBanner />}
+      {!isAdmin && <LiveGameBanner />}
 
       {isAdmin && <BatchActivitiesDashboard />}
+
+      {isAdmin && <LiveArenaPanel />}
 
       <ol className="space-y-4">
         {rows.map((row) => {

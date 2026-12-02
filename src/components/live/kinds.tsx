@@ -9,7 +9,7 @@
 
 import { useMemo, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
-import { Binary, Check, CircleDot, Columns2, Keyboard, Link2, ListChecks, ListOrdered, Send, SlidersHorizontal, Terminal, TextCursorInput, Undo2, X } from "lucide-react";
+import { Binary, Check, CircleDot, Columns2, Shapes, Keyboard, Link2, ListChecks, ListOrdered, Send, SlidersHorizontal, Terminal, TextCursorInput, Undo2, X } from "lucide-react";
 import type { AnswerValue, LiveKind, LiveReveal, PublicQuestion } from "@/lib/live/types";
 import { isTrueFalse, optStyle } from "@/components/live/arena-ui";
 
@@ -22,6 +22,7 @@ const KIND_UI: Record<LiveKind, { icon: typeof Check; label: string }> = {
   match: { icon: Link2, label: "Match up" },
   sort: { icon: Columns2, label: "Sort it" },
   blank: { icon: TextCursorInput, label: "Fill the gap" },
+  odd: { icon: Shapes, label: "Odd one out" },
 };
 
 /** colours that tie a term to the meaning it was linked to */
@@ -164,7 +165,7 @@ function OptionTiles({ q, rev, correct }: { q: PublicQuestion; rev: boolean; cor
 /** the bottom of the host screen */
 export function HostAnswerArea({ q, reveal }: { q: PublicQuestion; reveal: LiveReveal | null }) {
   const rev = !!reveal;
-  if (q.kind === "choice" || q.kind === "multi" || q.kind === "blank") {
+  if (q.kind === "choice" || q.kind === "multi" || q.kind === "blank" || q.kind === "odd") {
     const correct = q.kind === "multi" ? reveal?.correctSet ?? [] : reveal?.correct !== undefined ? [reveal.correct] : [];
     return <OptionTiles q={q} rev={rev} correct={correct} />;
   }
@@ -326,7 +327,7 @@ export function HostRevealCenter({ q, reveal }: { q: PublicQuestion; reveal: Liv
       </Center>
     );
   }
-  if (q.kind === "choice" || q.kind === "multi" || q.kind === "blank") {
+  if (q.kind === "choice" || q.kind === "multi" || q.kind === "blank" || q.kind === "odd") {
     const opts = q.options ?? [];
     const counts = reveal.counts ?? [];
     const correct = q.kind === "multi" ? reveal.correctSet ?? [] : [reveal.correct ?? -1];
@@ -740,7 +741,7 @@ export function AnswerSummary({ q, mine }: { q: PublicQuestion; mine: MyAnswer }
 
 export function answerText(q: PublicQuestion, a: MyAnswer): string {
   const opts = q.options ?? [];
-  if (q.kind === "choice" || q.kind === "blank") return a.choice !== undefined ? opts[a.choice] ?? "" : "";
+  if (q.kind === "choice" || q.kind === "blank" || q.kind === "odd") return a.choice !== undefined ? opts[a.choice] ?? "" : "";
   if (q.kind === "match") return (Array.isArray(a.value) ? (a.value as number[]) : []).map((ri, li) => `${q.left?.[li]} → ${q.right?.[ri]}`).join(" · ");
   if (q.kind === "sort") {
     const v = Array.isArray(a.value) ? (a.value as number[]) : [];
@@ -766,7 +767,7 @@ export function rightAnswerText(q: PublicQuestion, r: LiveReveal): string {
 
 /** the colour/icon used for "my answer" on the locked-in screen */
 export function answerIcon(q: PublicQuestion, a: MyAnswer) {
-  if ((q.kind === "choice" || q.kind === "blank") && a.choice !== undefined && q.options) return optStyle(q.options, a.choice);
+  if ((q.kind === "choice" || q.kind === "blank" || q.kind === "odd") && a.choice !== undefined && q.options) return optStyle(q.options, a.choice);
   const Icon = KIND_UI[q.kind].icon;
   return { grad: "from-[#f7861e] to-amber-400", hex: "#f7861e", icon: Icon, ring: "ring-amber-300" };
 }
