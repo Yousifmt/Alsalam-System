@@ -179,7 +179,7 @@ export function LiveArenaPanel({ demo }: { demo?: PanelDemo } = {}) {
               </span>
             )}
           </div>
-          <p className="mt-1 text-sm text-white/70">A live, competitive quiz on the big screen. Students join from their Activities page — no codes.</p>
+          <p className="mt-1 text-sm text-white/70">A live, competitive quiz on the big screen.</p>
         </div>
         <button
           onClick={() => setExpanded((v) => !v)}
@@ -432,7 +432,7 @@ export function LiveGameBanner({ demo }: { demo?: LiveGame[] } = {}) {
           <motion.div aria-hidden className="pointer-events-none absolute -right-10 -top-16 h-56 w-56 rounded-full bg-[#f7861e]/35 blur-3xl" animate={{ scale: [1, 1.2, 1] }} transition={{ duration: 3, repeat: Infinity }} />
           <div className="relative flex flex-wrap items-center gap-4">
             <div className="hidden -space-x-3 sm:flex">
-              {[0, 4, 7].map((a) => (
+              {[2, 17, 7].map((a) => (
                 <Avatar key={a} id={a} size={52} />
               ))}
             </div>

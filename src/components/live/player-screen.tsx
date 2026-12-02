@@ -19,7 +19,7 @@ import { useAuth } from "@/context/auth-context";
 import { ranked } from "@/lib/live/scoring";
 import { KIND_LABEL, type AnswerValue, type LiveGame, type LivePlayer } from "@/lib/live/types";
 import { gameRef, joinLiveGame, playerRef, playersCol, readGame, sendLiveAnswer } from "@/services/live-service";
-import { AVATAR_COUNT, AVATAR_NAMES, Avatar } from "@/components/live/avatar";
+import { AVATAR_COUNT, AVATAR_NAMES, Avatar, FEMALE_AVATARS, MALE_AVATARS } from "@/components/live/avatar";
 import { ArenaBackground, ArenaLogo, Confetti, CountUp, LivePill } from "@/components/live/arena-ui";
 import { AnswerSummary, Exhibit, KindBadge, PlayerAnswer, QuestionText, answerIcon, rightAnswerText, type MyAnswer } from "@/components/live/kinds";
 import { LivePreviewContext } from "@/components/live/preview";
@@ -256,21 +256,29 @@ export function PlayerScreen({ gameId }: { gameId: string }) {
           <p className="mt-1 font-headline text-2xl font-black">{name}</p>
           <p className="text-sm text-white/60">Agent {AVATAR_NAMES[avatar]}</p>
         </div>
-        <div>
-          <p className="mb-2 text-center text-sm font-bold uppercase tracking-wider text-white/70">Pick your agent</p>
-          <div className="grid grid-cols-4 gap-2 sm:grid-cols-6">
-            {Array.from({ length: AVATAR_COUNT }, (_, i) => (
-              <motion.button
-                key={i}
-                whileTap={{ scale: 0.9 }}
-                onClick={() => setAvatar(i)}
-                className={`flex flex-col items-center rounded-2xl border-2 p-1.5 transition-colors ${i === avatar ? "border-[#f7861e] bg-white/15" : "border-transparent bg-white/5 hover:bg-white/10"}`}
-                aria-label={`Agent ${AVATAR_NAMES[i]}`}
-              >
-                <Avatar id={i} size={48} bob={false} />
-              </motion.button>
-            ))}
-          </div>
+        <div className="space-y-3">
+          <p className="text-center text-sm font-bold uppercase tracking-wider text-white/70">Pick your agent</p>
+          {[
+            { label: "Male", ids: MALE_AVATARS },
+            { label: "Female", ids: FEMALE_AVATARS },
+          ].map((grp) => (
+            <div key={grp.label}>
+              <p className="mb-1.5 text-xs font-bold uppercase tracking-wider text-[#f7861e]">{grp.label}</p>
+              <div className="grid grid-cols-5 gap-2 sm:grid-cols-8">
+                {grp.ids.map((i) => (
+                  <motion.button
+                    key={i}
+                    whileTap={{ scale: 0.9 }}
+                    onClick={() => setAvatar(i)}
+                    className={`flex flex-col items-center rounded-2xl border-2 p-1 transition-colors ${i === avatar ? "border-[#f7861e] bg-white/15" : "border-transparent bg-white/5 hover:bg-white/10"}`}
+                    aria-label={`Agent ${AVATAR_NAMES[i]}`}
+                  >
+                    <Avatar id={i} size={50} bob={false} />
+                  </motion.button>
+                ))}
+              </div>
+            </div>
+          ))}
         </div>
         {joinError && <p className="rounded-xl bg-rose-500/20 p-3 text-center text-sm font-semibold text-rose-200">{joinError}</p>}
         <motion.button
