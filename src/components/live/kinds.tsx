@@ -54,6 +54,11 @@ export function Exhibit({ text, size = "md" }: { text: string; size?: "sm" | "md
   );
 }
 
+/** decimals of a slider step (0.1 → 1) */
+const decimals = (step = 1) => (String(step).split(".")[1] ?? "").length;
+/** a slider number as text, with the step's decimals */
+export const fmtNum = (v: number, step = 1) => v.toFixed(decimals(step));
+
 /* ================================================================== HOST */
 
 /** answer tiles for choice / multi (multi: several right ones) */
@@ -102,7 +107,7 @@ export function HostAnswerArea({ q, reveal }: { q: PublicQuestion; reveal: LiveR
   if (q.kind === "order") {
     const items = rev && reveal?.correctOrder ? reveal.correctOrder : q.options ?? [];
     return (
-      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+      <div className={`grid gap-3 sm:grid-cols-2 ${items.length === 3 ? "lg:grid-cols-3" : "lg:grid-cols-4"}`}>
         {items.map((o, i) => {
           const st = optStyle(["a", "b", "c", "d"], i % 4);
           return (
@@ -132,18 +137,18 @@ export function HostAnswerArea({ q, reveal }: { q: PublicQuestion; reveal: LiveR
           {reveal?.correctValue !== undefined && (
             <motion.div
               initial={{ left: "50%", opacity: 0 }}
-              animate={{ left: `${((reveal.correctValue - min) / Math.max(1, max - min)) * 100}%`, opacity: 1 }}
+              animate={{ left: `${((reveal.correctValue - min) / Math.max(1e-9, max - min)) * 100}%`, opacity: 1 }}
               transition={{ type: "spring", stiffness: 120, damping: 14, delay: 0.3 }}
               className="absolute top-1/2 -translate-x-1/2 -translate-y-1/2"
             >
-              <span className="flex h-12 w-12 items-center justify-center rounded-full bg-white font-headline text-xl font-black text-[#0d1338] shadow-xl ring-4 ring-emerald-400">{reveal.correctValue}</span>
+              <span className="flex h-12 w-12 items-center justify-center rounded-full bg-white font-headline text-xl font-black text-[#0d1338] shadow-xl ring-4 ring-emerald-400">{fmtNum(reveal.correctValue, q.step)}</span>
             </motion.div>
           )}
         </div>
         <div className="mt-3 flex justify-between text-sm font-bold text-white/70">
-          <span>{min}</span>
+          <span>{fmtNum(min, q.step)}</span>
           <span className="uppercase tracking-wider">{q.unit}</span>
-          <span>{max}</span>
+          <span>{fmtNum(max, q.step)}</span>
         </div>
       </div>
     );
@@ -237,7 +242,7 @@ export function HostRevealCenter({ q, reveal }: { q: PublicQuestion; reveal: Liv
     const counts = reveal.counts ?? [];
     const buckets = reveal.buckets ?? [];
     const max = Math.max(1, ...counts);
-    const label = (b: { from: number; to: number }) => (b.from === b.to ? `${b.from}` : `${Math.round(b.from)}–${Math.round(b.to)}`);
+    const label = (b: { from: number; to: number }) => (b.from === b.to ? fmtNum(b.from, q.step) : `${Math.round(b.from)}–${Math.round(b.to)}`);
     const isRight = (b: { from: number; to: number }) => reveal.correctValue !== undefined && reveal.correctValue >= b.from - (reveal.tolerance ?? 0) && reveal.correctValue <= b.to + (reveal.tolerance ?? 0);
     return (
       <Center explain={reveal.explain}>
@@ -434,11 +439,13 @@ function SliderInput({ q, onSubmit }: { q: PublicQuestion; onSubmit: (a: MyAnswe
   const min = q.min ?? 0;
   const max = q.max ?? 10;
   const step = q.step ?? 1;
-  const [v, setV] = useState(() => Math.round((min + max) / 2 / step) * step);
+  // always a clean multiple of the step, inside the range
+  const snap = (x: number) => Number(Math.min(max, Math.max(min, min + Math.round((x - min) / step) * step)).toFixed(decimals(step)));
+  const [v, setV] = useState(() => snap((min + max) / 2));
   return (
     <div className="flex flex-1 flex-col justify-center gap-6">
       <motion.p key={v} initial={{ scale: 1.25 }} animate={{ scale: 1 }} className="text-center font-headline text-8xl font-black tabular-nums">
-        {v}
+        {fmtNum(v, step)}
         {q.unit && <span className="ml-2 text-2xl text-white/60">{q.unit}</span>}
       </motion.p>
       <div>
@@ -448,20 +455,20 @@ function SliderInput({ q, onSubmit }: { q: PublicQuestion; onSubmit: (a: MyAnswe
           max={max}
           step={step}
           value={v}
-          onChange={(e) => setV(Number(e.target.value))}
+          onChange={(e) => setV(snap(Number(e.target.value)))}
           className="h-4 w-full cursor-pointer accent-[#f7861e]"
           aria-label="Your answer"
         />
         <div className="mt-1 flex justify-between text-sm font-bold text-white/60">
-          <span>{min}</span>
-          <span>{max}</span>
+          <span>{fmtNum(min, step)}</span>
+          <span>{fmtNum(max, step)}</span>
         </div>
       </div>
       <div className="flex justify-center gap-3">
-        <button onClick={() => setV((x) => Math.max(min, x - step))} className="h-14 w-14 rounded-2xl bg-white/15 text-3xl font-black hover:bg-white/25" aria-label="Less">
+        <button onClick={() => setV((x) => snap(x - step))} className="h-14 w-14 rounded-2xl bg-white/15 text-3xl font-black hover:bg-white/25" aria-label="Less">
           −
         </button>
-        <button onClick={() => setV((x) => Math.min(max, x + step))} className="h-14 w-14 rounded-2xl bg-white/15 text-3xl font-black hover:bg-white/25" aria-label="More">
+        <button onClick={() => setV((x) => snap(x + step))} className="h-14 w-14 rounded-2xl bg-white/15 text-3xl font-black hover:bg-white/25" aria-label="More">
           +
         </button>
       </div>
@@ -507,7 +514,7 @@ export function answerText(q: PublicQuestion, a: MyAnswer): string {
   if (q.kind === "choice") return a.choice !== undefined ? opts[a.choice] ?? "" : "";
   if (q.kind === "multi") return (Array.isArray(a.value) ? (a.value as number[]) : []).map((i) => opts[i]).join(" + ");
   if (q.kind === "order") return (Array.isArray(a.value) ? (a.value as number[]) : []).map((i) => opts[i]).join(" → ");
-  if (q.kind === "slider") return `${a.value ?? ""}${q.unit ? ` ${q.unit}` : ""}`;
+  if (q.kind === "slider") return typeof a.value === "number" ? `${fmtNum(a.value, q.step)}${q.unit ? ` ${q.unit}` : ""}` : "";
   return typeof a.value === "string" ? a.value : "";
 }
 
@@ -516,7 +523,7 @@ export function rightAnswerText(q: PublicQuestion, r: LiveReveal): string {
   const opts = q.options ?? [];
   if (q.kind === "multi") return (r.correctSet ?? []).map((i) => opts[i]).join(" + ");
   if (q.kind === "order") return (r.correctOrder ?? []).join(" → ");
-  if (q.kind === "slider") return `${r.correctValue ?? ""}${q.unit ? ` ${q.unit}` : ""}`;
+  if (q.kind === "slider") return r.correctValue !== undefined ? `${fmtNum(r.correctValue, q.step)}${q.unit ? ` ${q.unit}` : ""}` : "";
   if (q.kind === "type") return r.answer ?? "";
   return r.correct !== undefined ? opts[r.correct] ?? "" : "";
 }

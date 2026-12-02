@@ -80,7 +80,9 @@ export function isRight(q: LiveQuestion, pub: PublicQuestion | null, a: Pick<Liv
 /** the histogram buckets of a slider question */
 export function sliderBuckets(min: number, max: number, step = 1) {
   const n = Math.round((max - min) / step) + 1;
-  if (n <= 12) return Array.from({ length: n }, (_, i) => ({ from: min + i * step, to: min + i * step }));
+  const dec = (String(step).split(".")[1] ?? "").length;
+  const at = (i: number) => Number((min + i * step).toFixed(dec));
+  if (n <= 12) return Array.from({ length: n }, (_, i) => ({ from: at(i), to: at(i) }));
   const w = (max - min) / 10;
   return Array.from({ length: 10 }, (_, i) => ({ from: min + i * w, to: i === 9 ? max : min + (i + 1) * w }));
 }

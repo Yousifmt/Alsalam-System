@@ -197,7 +197,7 @@ export function PlayerScreen({ gameId }: { gameId: string }) {
   /* ---------------- render ---------------- */
 
   const shell = (children: React.ReactNode, tone: "navy" | "win" | "lose" | "neutral" = "navy") => (
-    <div className="relative isolate flex min-h-dvh flex-col text-white">
+    <div className="relative isolate flex h-dvh flex-col overflow-hidden text-white">
       <ArenaBackground tone={tone} />
       <header className="flex items-center gap-3 px-4 py-3">
         <Link href="/dashboard/activities" className="rounded-full p-2 text-white/70 hover:bg-white/10 hover:text-white" aria-label="Back to Activities">
@@ -213,7 +213,7 @@ export function PlayerScreen({ gameId }: { gameId: string }) {
           </span>
         )}
       </header>
-      <main className="flex flex-1 flex-col px-4 pb-6">{children}</main>
+      <main className="no-scrollbar flex min-h-0 flex-1 flex-col overflow-y-auto overflow-x-hidden px-4 pb-6">{children}</main>
     </div>
   );
 

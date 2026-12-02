@@ -135,17 +135,19 @@ export function Confetti({ count = 60, spread = 900, height = 700, colors = ["#f
     [count, spread, height, colors],
   );
   return (
-    <div aria-hidden className="pointer-events-none absolute left-1/2 top-1/2 z-40">
-      {bits.map((b) => (
-        <motion.span
-          key={b.i}
-          className={`absolute ${b.circle ? "rounded-full" : "rounded-[2px]"}`}
-          style={{ background: b.c, width: b.w, height: b.circle ? b.w : b.w * 1.8 }}
-          initial={{ x: 0, y: 0, opacity: 1, rotate: 0, scale: 0.4 }}
-          animate={{ x: b.x, y: [b.y, b.y + height * 1.2], opacity: [1, 1, 0], rotate: b.r, scale: 1 }}
-          transition={{ duration: b.d + 1, ease: "easeOut" }}
-        />
-      ))}
+    <div aria-hidden className="pointer-events-none fixed inset-0 z-40 overflow-hidden">
+      <div className="absolute left-1/2 top-1/2">
+        {bits.map((b) => (
+          <motion.span
+            key={b.i}
+            className={`absolute ${b.circle ? "rounded-full" : "rounded-[2px]"}`}
+            style={{ background: b.c, width: b.w, height: b.circle ? b.w : b.w * 1.8 }}
+            initial={{ x: 0, y: 0, opacity: 1, rotate: 0, scale: 0.4 }}
+            animate={{ x: b.x, y: [b.y, b.y + height * 1.2], opacity: [1, 1, 0], rotate: b.r, scale: 1 }}
+            transition={{ duration: b.d + 1, ease: "easeOut" }}
+          />
+        ))}
+      </div>
     </div>
   );
 }

@@ -264,7 +264,7 @@ export function HostScreen({ gameId }: { gameId: string }) {
 
   if (loading || leaving || (!game && !notFound)) {
     return (
-      <div className="relative isolate flex min-h-dvh items-center justify-center text-white">
+      <div className="relative isolate flex h-dvh items-center justify-center overflow-hidden text-white">
         <ArenaBackground />
         <Loader2 className="h-10 w-10 animate-spin text-[#f7861e]" />
       </div>
@@ -272,7 +272,7 @@ export function HostScreen({ gameId }: { gameId: string }) {
   }
   if (!game || !set) {
     return (
-      <div className="relative isolate flex min-h-dvh flex-col items-center justify-center gap-4 text-white">
+      <div className="relative isolate flex h-dvh flex-col items-center justify-center gap-4 overflow-hidden text-white">
         <ArenaBackground />
         <p className="text-xl font-bold">This game no longer exists.</p>
         <Link href="/dashboard/activities" className="rounded-xl bg-white/10 px-4 py-2 hover:bg-white/20">
@@ -285,7 +285,7 @@ export function HostScreen({ gameId }: { gameId: string }) {
   const ranks = ranked(players);
 
   return (
-    <div className="relative isolate flex min-h-dvh flex-col text-white">
+    <div className="relative isolate flex h-dvh flex-col overflow-hidden text-white">
       <ArenaBackground />
 
       {/* top bar */}
@@ -328,7 +328,7 @@ export function HostScreen({ gameId }: { gameId: string }) {
         </div>
       </header>
 
-      <main className="flex flex-1 flex-col px-4 pb-5 sm:px-8">
+      <main className="no-scrollbar flex min-h-0 flex-1 flex-col overflow-y-auto overflow-x-hidden px-4 pb-5 sm:px-8">
         <AnimatePresence mode="wait">
           {/* ================= LOBBY ================= */}
           {status === "lobby" && (
