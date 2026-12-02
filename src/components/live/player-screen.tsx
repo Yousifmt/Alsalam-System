@@ -347,9 +347,16 @@ export function PlayerScreen({ gameId }: { gameId: string }) {
       const Icon = st.icon;
       return shell(
         <Center>
-          <div className="relative">
+          {/* the rings grow only inside this box, so they never run over the text below */}
+          <div className="pointer-events-none relative flex h-56 w-56 items-center justify-center">
             {[0, 1, 2].map((i) => (
-              <motion.span key={i} className="absolute inset-0 rounded-full" style={{ border: `3px solid ${st.hex}` }} animate={{ scale: [1, 2.2], opacity: [0.7, 0] }} transition={{ duration: 1.8, repeat: Infinity, delay: i * 0.6 }} />
+              <motion.span
+                key={i}
+                className="absolute left-1/2 top-1/2 -ml-16 -mt-16 h-32 w-32 rounded-full"
+                style={{ border: `3px solid ${st.hex}` }}
+                animate={{ scale: [1, 1.7], opacity: [0.7, 0] }}
+                transition={{ duration: 1.8, repeat: Infinity, delay: i * 0.6 }}
+              />
             ))}
             <motion.div initial={{ scale: 0 }} animate={{ scale: 1 }} transition={{ type: "spring", stiffness: 380, damping: 14 }} className={`relative flex h-32 w-32 items-center justify-center rounded-full bg-gradient-to-br ${st.grad} shadow-2xl`}>
               <Icon className="h-14 w-14" strokeWidth={2.5} />
