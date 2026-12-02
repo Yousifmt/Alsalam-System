@@ -48,9 +48,6 @@ const ago = (t?: Timestamp | null) => {
 const stage = (g: LiveGame) =>
   g.status === "lobby" ? "Waiting in the lobby" : g.status === "podium" ? "On the podium" : `Question ${Math.max(1, g.current + 1)} of ${g.total}`;
 
-/** history shows this many games before "Show all" */
-const HISTORY_ROWS = 6;
-
 type Confirm = { title: string; body: string; cta: string; done: string; run: () => Promise<unknown> };
 /** fixed data for a visual check: nothing is read from or written to the database */
 type PanelDemo = { live: LiveGame[]; past: LiveGame[]; counts: Record<string, number> };
@@ -66,7 +63,6 @@ export function LiveArenaPanel({ demo }: { demo?: PanelDemo } = {}) {
   const [opening, setOpening] = useState<string | null>(null);
   const [live, setLive] = useState<LiveGame[]>(demo?.live ?? []);
   const [past, setPast] = useState<LiveGame[]>(demo?.past ?? []);
-  const [showAll, setShowAll] = useState(false);
   const [confirm, setConfirm] = useState<Confirm | null>(null);
   const [working, setWorking] = useState(false);
   /** closed until the admin opens it (it sits under the batch dashboard) */
@@ -283,8 +279,8 @@ export function LiveArenaPanel({ demo }: { demo?: PanelDemo } = {}) {
                 <p className="py-4 text-center text-sm text-white/50">Finished games and their results will appear here.</p>
               ) : (
                 <>
-                  <ul className="grid gap-1">
-                    {(showAll ? past : past.slice(0, HISTORY_ROWS)).map((g) => (
+                  <ul className="thin-scroll grid max-h-[13.5rem] gap-1 overflow-y-auto pr-1">
+                    {past.map((g) => (
                       <li key={g.id} className="group flex items-center gap-1 rounded-xl hover:bg-white/10">
                         <Link href={`/live/host/${g.id}`} className="flex min-w-0 flex-1 items-center gap-2 px-2 py-1.5" title="See the results">
                           <Trophy className={`h-4 w-4 shrink-0 ${g.closedEarly ? "text-white/30" : "text-amber-300"}`} />
@@ -309,11 +305,6 @@ export function LiveArenaPanel({ demo }: { demo?: PanelDemo } = {}) {
                       </li>
                     ))}
                   </ul>
-                  {past.length > HISTORY_ROWS && (
-                    <button onClick={() => setShowAll((v) => !v)} className="mt-2 text-xs font-bold text-white/60 hover:text-white">
-                      {showAll ? "Show less" : `Show all ${past.length}`}
-                    </button>
-                  )}
                 </>
               )}
             </div>
