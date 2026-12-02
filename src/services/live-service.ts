@@ -2,18 +2,22 @@ import { db } from "@/lib/firebase";
 import {
   addDoc,
   collection,
+  deleteDoc,
   doc,
   getDoc,
   getDocs,
+  query,
+  runTransaction,
   serverTimestamp,
   setDoc,
   updateDoc,
+  where,
   writeBatch,
   type DocumentData,
   type DocumentSnapshot,
 } from "firebase/firestore";
-import type { LiveAnswer, LiveGame, LivePlayer, LiveSet, PublicQuestion } from "@/lib/live/types";
-import { ranked, scoreQuestion } from "@/lib/live/scoring";
+import { kindOf, type AnswerValue, type LiveAnswer, type LiveGame, type LivePlayer, type LiveSet, type PublicQuestion } from "@/lib/live/types";
+import { ranked, scoreQuestion, toPublic } from "@/lib/live/scoring";
 
 /* ------------------------------------------------------------------ paths */
 
@@ -24,8 +28,14 @@ export const playerRef = (id: string, uid: string) => doc(db, "liveGames", id, "
 export const answersCol = (id: string) => collection(db, "liveGames", id, "answers");
 
 /** server timestamps that are still on their way are read as an estimate, not null */
-export const readGame = (s: DocumentSnapshot<DocumentData>): LiveGame | null =>
-  s.exists() ? ({ id: s.id, ...(s.data({ serverTimestamps: "estimate" }) as Omit<LiveGame, "id">) } as LiveGame) : null;
+export const readGame = (s: DocumentSnapshot<DocumentData>): LiveGame | null => {
+  if (!s.exists()) return null;
+  const g = { id: s.id, ...(s.data({ serverTimestamps: "estimate" }) as Omit<LiveGame, "id">) } as LiveGame;
+  // games saved before the question kinds existed are all "choice"
+  if (g.q && !g.q.kind) g.q = { ...g.q, kind: "choice" };
+  if (g.reveal && !g.reveal.kind) g.reveal = { ...g.reveal, kind: "choice" };
+  return g;
+};
 
 /* ------------------------------------------------------------------ host (admin) */
 
@@ -59,7 +69,7 @@ export async function startIntro(gameId: string, set: LiveSet, index: number) {
   await updateDoc(gameRef(gameId), {
     status: "intro",
     current: index,
-    intro: { n: index + 1, topic: q.topic, double: !!q.double },
+    intro: { n: index + 1, topic: q.topic, double: !!q.double, kind: kindOf(q) },
     q: null,
     reveal: null,
     startedAt: null,
@@ -68,25 +78,39 @@ export async function startIntro(gameId: string, set: LiveSet, index: number) {
 
 /** the question opens: players get it WITHOUT the answer; the server stamps the start time */
 export async function openQuestion(gameId: string, set: LiveSet, index: number) {
-  const q = set.questions[index];
-  const pub: PublicQuestion = { text: q.text, options: q.options, time: q.time, topic: q.topic, double: !!q.double };
-  await updateDoc(gameRef(gameId), { status: "question", current: index, q: pub, startedAt: serverTimestamp() });
+  const pub: PublicQuestion = toPublic(set.questions[index]);
+  await runTransaction(db, async (tx) => {
+    const g = (await tx.get(gameRef(gameId))).data();
+    // already opened (the host screen is open on a second device): keep the first start time
+    if (!g || g.status !== "intro" || g.current !== index) return;
+    tx.update(gameRef(gameId), { status: "question", current: index, q: pub, startedAt: serverTimestamp() });
+  });
 }
 
-/** closes the question: marks every player and shows the answer — in ONE write, so everyone sees it together */
-export async function revealQuestion(game: LiveGame, set: LiveSet, players: LivePlayer[]) {
+/**
+ * Closes the question: marks every player and shows the answer — in ONE transaction, so
+ * everyone sees it together, and a second host screen can never mark the same question twice.
+ */
+export async function revealQuestion(game: LiveGame, set: LiveSet) {
   const index = game.current;
   const q = set.questions[index];
-  // read the answers from the server (not a cache) so late arrivals are included
-  const snap = await getDocs(answersCol(game.id));
-  const answers = snap.docs.map((d) => d.data() as LiveAnswer);
-  const fresh = await getDoc(gameRef(game.id));
-  const startedAt = (fresh.data()?.startedAt ?? game.startedAt)?.toMillis?.() ?? Date.now();
-  const { updates, reveal } = scoreQuestion(q, index, startedAt, players, answers);
-  const batch = writeBatch(db);
-  for (const [uid, u] of Object.entries(updates)) batch.update(playerRef(game.id, uid), u);
-  batch.update(gameRef(game.id), { status: "reveal", reveal });
-  await batch.commit();
+  // read from the server (not a cache) so late answers and late joiners are included
+  const [aSnap, pSnap] = await Promise.all([getDocs(answersCol(game.id)), getDocs(playersCol(game.id))]);
+  const answers = aSnap.docs.map((d) => d.data() as LiveAnswer);
+  await runTransaction(db, async (tx) => {
+    const fresh = await tx.get(gameRef(game.id));
+    const g = fresh.data({ serverTimestamps: "estimate" });
+    if (!g || g.status !== "question" || g.current !== index) return; // already marked
+    // scores are read inside the transaction, so they are never added twice
+    const ps = await Promise.all(pSnap.docs.map((d) => tx.get(d.ref)));
+    const players = ps.filter((p) => p.exists()).map((p) => p.data() as LivePlayer);
+    const startedAt = g.startedAt?.toMillis?.() ?? Date.now();
+    // the question exactly as the players saw it (the "order" items were shuffled)
+    const pub = (g.q as PublicQuestion | undefined) ?? game.q;
+    const { updates, reveal } = scoreQuestion(q, index, startedAt, players, answers, pub);
+    for (const [uid, u] of Object.entries(updates)) tx.update(playerRef(game.id, uid), u);
+    tx.update(gameRef(game.id), { status: "reveal", reveal });
+  });
 }
 
 export async function showLeaderboard(gameId: string) {
@@ -125,7 +149,58 @@ export async function joinLiveGame(gameId: string, uid: string, name: string, av
   await setDoc(ref, { uid, name, avatar, joinedAt: serverTimestamp() });
 }
 
-/** one answer per question; the server stamps the time it arrived */
-export async function sendLiveAnswer(gameId: string, q: number, uid: string, choice: number) {
-  await setDoc(doc(db, "liveGames", gameId, "answers", `${q}_${uid}`), { uid, q, choice, at: serverTimestamp() });
+/** one answer per question; the server stamps the time it arrived. `choice` for choice questions, `value` for the others */
+export async function sendLiveAnswer(gameId: string, q: number, uid: string, answer: { choice?: number; value?: AnswerValue }) {
+  await setDoc(doc(db, "liveGames", gameId, "answers", `${q}_${uid}`), {
+    uid,
+    q,
+    ...(answer.choice !== undefined ? { choice: answer.choice } : {}),
+    ...(answer.value !== undefined ? { value: answer.value } : {}),
+    at: serverTimestamp(),
+  });
+}
+
+/* ------------------------------------------------------------------ admin: managing sessions */
+
+/** delete a game with its players and answers (Firestore does not delete sub-collections by itself) */
+export async function deleteLiveGame(gameId: string) {
+  const [ps, as] = await Promise.all([getDocs(playersCol(gameId)), getDocs(answersCol(gameId))]);
+  const refs = [...ps.docs, ...as.docs].map((d) => d.ref);
+  for (let i = 0; i < refs.length; i += 450) {
+    const batch = writeBatch(db);
+    refs.slice(i, i + 450).forEach((r) => batch.delete(r));
+    await batch.commit();
+  }
+  await deleteDoc(gameRef(gameId));
+}
+
+/** end a game for everyone from outside the host screen; the scores so far are kept */
+export async function closeLiveGame(gameId: string) {
+  const [g, ps] = await Promise.all([getDoc(gameRef(gameId)), getDocs(playersCol(gameId))]);
+  const players = ps.docs.map((d) => d.data() as LivePlayer);
+  const top = ranked(players)[0];
+  await updateDoc(gameRef(gameId), {
+    status: "ended",
+    open: false,
+    endedAt: serverTimestamp(),
+    // ended before the podium: players see "Game closed", not a final place
+    closedEarly: g.data()?.status !== "podium",
+    playerCount: players.length,
+    winner: top && (top.score ?? 0) > 0 ? { name: top.name, score: top.score ?? 0, avatar: top.avatar } : null,
+  });
+}
+
+/** every open game: lobbies that never started are removed, started games end and keep their scores */
+export async function endAllLiveGames() {
+  const snap = await getDocs(query(gamesCol(), where("open", "==", true)));
+  for (const d of snap.docs) {
+    if (d.data().status === "lobby") await deleteLiveGame(d.id);
+    else await closeLiveGame(d.id);
+  }
+}
+
+/** delete every finished game (live games are not touched) */
+export async function clearLiveHistory() {
+  const snap = await getDocs(query(gamesCol(), where("open", "==", false)));
+  for (const d of snap.docs) await deleteLiveGame(d.id);
 }

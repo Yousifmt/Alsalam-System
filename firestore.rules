@@ -108,10 +108,15 @@ service cloud.firestore {
         allow read: if isAdmin() || (isActive() && resource.data.uid == request.auth.uid);
         allow create: if isActive()
           && answerId == string(request.resource.data.q) + '_' + request.auth.uid
-          && request.resource.data.keys().hasOnly(['uid', 'q', 'choice', 'at'])
+          && request.resource.data.keys().hasOnly(['uid', 'q', 'choice', 'value', 'at'])
           && request.resource.data.uid == request.auth.uid
           && request.resource.data.at == request.time
-          && request.resource.data.choice is int
+          && (request.resource.data.keys().hasAny(['choice']) || request.resource.data.keys().hasAny(['value']))
+          && (!request.resource.data.keys().hasAny(['choice']) || request.resource.data.choice is int)
+          && (!request.resource.data.keys().hasAny(['value'])
+              || (request.resource.data.value is list && request.resource.data.value.size() <= 10)
+              || request.resource.data.value is number
+              || (request.resource.data.value is string && request.resource.data.value.size() <= 80))
           && exists(/databases/$(database)/documents/liveGames/$(gameId)/players/$(request.auth.uid))
           && game().status == 'question'
           && game().current == request.resource.data.q

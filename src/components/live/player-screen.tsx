@@ -17,10 +17,11 @@ import { ArrowLeft, Check, Clock, Flame, Loader2, Trophy, X, Zap } from "lucide-
 import { db } from "@/lib/firebase";
 import { useAuth } from "@/context/auth-context";
 import { ranked } from "@/lib/live/scoring";
-import type { LiveGame, LivePlayer } from "@/lib/live/types";
+import { KIND_LABEL, type AnswerValue, type LiveGame, type LivePlayer } from "@/lib/live/types";
 import { gameRef, joinLiveGame, playerRef, playersCol, readGame, sendLiveAnswer } from "@/services/live-service";
 import { AVATAR_COUNT, AVATAR_NAMES, Avatar } from "@/components/live/avatar";
-import { ArenaBackground, ArenaLogo, Confetti, CountUp, LivePill, optStyle } from "@/components/live/arena-ui";
+import { ArenaBackground, ArenaLogo, Confetti, CountUp, LivePill } from "@/components/live/arena-ui";
+import { AnswerSummary, Exhibit, KindBadge, PlayerAnswer, answerIcon, rightAnswerText, type MyAnswer } from "@/components/live/kinds";
 import { LivePreviewContext } from "@/components/live/preview";
 
 /** the host's podium takes this long; players wait before seeing their place (no spoilers) */
@@ -58,7 +59,7 @@ export function PlayerScreen({ gameId }: { gameId: string }) {
   const [joining, setJoining] = useState(false);
   const [joinError, setJoinError] = useState("");
   /** my answer to the current question */
-  const [mine, setMine] = useState<{ q: number; choice: number; ms: number | null } | null>(null);
+  const [mine, setMine] = useState<(MyAnswer & { q: number; ms: number | null }) | null>(null);
   const [sendError, setSendError] = useState("");
 
   useEffect(() => {
@@ -121,7 +122,9 @@ export function PlayerScreen({ gameId }: { gameId: string }) {
     if (!uid || preview || status !== "question" || cur < 0 || mine?.q === cur) return;
     getDoc(doc(db, "liveGames", gameId, "answers", `${cur}_${uid}`))
       .then((s) => {
-        if (s.exists()) setMine({ q: cur, choice: (s.data() as { choice: number }).choice, ms: null });
+        if (!s.exists()) return;
+        const d = s.data() as { choice?: number; value?: AnswerValue };
+        setMine({ q: cur, choice: d.choice, value: d.value, ms: null });
       })
       .catch(() => {});
   }, [gameId, uid, status, cur]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -159,13 +162,13 @@ export function PlayerScreen({ gameId }: { gameId: string }) {
   const remaining = t0 ? Math.max(0, qTime - (now - t0) / 1000) : qTime;
   const answeredNow = mine?.q === cur;
 
-  const answer = async (choice: number) => {
+  const answer = async (a: MyAnswer) => {
     if (!game || preview || status !== "question" || answeredNow || remaining <= 0) return;
     const ms = t0 ? Date.now() - t0 : null;
-    setMine({ q: cur, choice, ms });
+    setMine({ q: cur, ...a, ms });
     vibrate(30);
     try {
-      await sendLiveAnswer(gameId, cur, uid, choice);
+      await sendLiveAnswer(gameId, cur, uid, a);
     } catch (e) {
       console.error(e);
       setSendError("Your answer did not reach the game. Check your connection.");
@@ -314,6 +317,11 @@ export function PlayerScreen({ gameId }: { gameId: string }) {
           <span className="text-3xl text-white/50"> / {game.total}</span>
         </motion.p>
         <p className="rounded-full bg-white/10 px-4 py-1.5 font-semibold">{game.intro.topic}</p>
+        {game.intro.kind && game.intro.kind !== "choice" && (
+          <motion.p initial={{ y: 10, opacity: 0 }} animate={{ y: 0, opacity: 1 }} transition={{ delay: 0.25 }} className="rounded-2xl bg-white px-5 py-2 text-xl font-black text-[#0d1338]">
+            {KIND_LABEL[game.intro.kind]}
+          </motion.p>
+        )}
         {game.intro.double && (
           <motion.div animate={{ scale: [1, 1.08, 1] }} transition={{ duration: 0.8, repeat: Infinity }} className="inline-flex items-center gap-2 rounded-2xl bg-gradient-to-r from-yellow-300 to-amber-500 px-5 py-2 text-2xl font-black text-[#0d1338]">
             <Zap className="h-6 w-6 fill-current" /> Double points!
@@ -327,7 +335,7 @@ export function PlayerScreen({ gameId }: { gameId: string }) {
   if (status === "question" && game.q) {
     const q = game.q;
     if (answeredNow && mine) {
-      const st = optStyle(q.options, mine.choice);
+      const st = answerIcon(q, mine);
       const Icon = st.icon;
       return shell(
         <Center>
@@ -340,7 +348,7 @@ export function PlayerScreen({ gameId }: { gameId: string }) {
             </motion.div>
           </div>
           <h2 className="font-headline text-3xl font-black">Answer locked in!</h2>
-          <p className="max-w-xs text-center text-white/80">&ldquo;{q.options[mine.choice]}&rdquo;</p>
+          <AnswerSummary q={q} mine={mine} />
           {mine.ms !== null && (
             <p className="inline-flex items-center gap-1.5 rounded-full bg-white/10 px-3 py-1 font-mono text-sm font-bold">
               <Zap className="h-4 w-4 text-amber-300" /> {(mine.ms / 1000).toFixed(1)} s
@@ -374,33 +382,16 @@ export function PlayerScreen({ gameId }: { gameId: string }) {
           </div>
           <span className={`w-8 text-right font-headline text-2xl font-black tabular-nums ${urgent ? "text-rose-300" : ""}`}>{Math.ceil(remaining)}</span>
         </div>
-        {q.double && <p className="text-center text-sm font-black text-amber-300">⚡ DOUBLE POINTS</p>}
+        <div className="flex flex-wrap items-center justify-center gap-2">
+          <KindBadge q={q} />
+          {q.double && <span className="rounded-full bg-amber-400 px-3 py-1 text-xs font-black uppercase tracking-wider text-[#0d1338]">⚡ Double points</span>}
+        </div>
         <motion.h2 initial={{ opacity: 0, y: -10 }} animate={{ opacity: 1, y: 0 }} className="rounded-2xl bg-white px-4 py-4 text-center font-headline text-xl font-black leading-snug text-[#0d1338] shadow-xl sm:text-2xl">
           {q.text}
         </motion.h2>
+        {q.exhibit && <Exhibit text={q.exhibit} size="sm" />}
         {sendError && <p className="rounded-xl bg-rose-500/20 p-2 text-center text-sm font-semibold text-rose-200">{sendError}</p>}
-        <div className={`grid flex-1 gap-3 ${q.options.length === 2 ? "grid-cols-2" : "grid-cols-1 sm:grid-cols-2"}`}>
-          {q.options.map((o, i) => {
-            const st = optStyle(q.options, i);
-            const Icon = st.icon;
-            return (
-              <motion.button
-                key={i}
-                initial={{ opacity: 0, y: 20, scale: 0.95 }}
-                animate={{ opacity: 1, y: 0, scale: 1 }}
-                transition={{ delay: i * 0.06, type: "spring", stiffness: 300, damping: 22 }}
-                whileTap={{ scale: 0.94 }}
-                onClick={() => void answer(i)}
-                className={`flex min-h-[5.5rem] items-center gap-3 rounded-2xl bg-gradient-to-br px-4 py-4 text-left shadow-lg ${st.grad} ${q.options.length === 2 ? "flex-col justify-center text-center" : ""}`}
-              >
-                <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-white/20">
-                  <Icon className="h-6 w-6" strokeWidth={2.5} />
-                </span>
-                <span className="text-lg font-bold leading-snug">{o}</span>
-              </motion.button>
-            );
-          })}
-        </div>
+        <PlayerAnswer key={cur} q={q} onSubmit={(a) => void answer(a)} />
       </div>,
     );
   }
@@ -435,7 +426,7 @@ export function PlayerScreen({ gameId }: { gameId: string }) {
           </>
         ) : (
           <p className="max-w-sm text-center text-lg text-white/90">
-            The answer was <b>&ldquo;{game.q.options[game.reveal.correct]}&rdquo;</b>
+            The answer was <b>&ldquo;{rightAnswerText(game.q, game.reveal)}&rdquo;</b>
           </p>
         )}
         <RankLine me={me} ahead={ahead} total={players.length} />
@@ -470,6 +461,25 @@ export function PlayerScreen({ gameId }: { gameId: string }) {
           ))}
         </div>
       </Center>,
+    );
+  }
+
+  /* ----- ended by the admin before the podium ----- */
+  if (status === "ended" && game.closedEarly) {
+    return shell(
+      <Center>
+        <Avatar id={me.avatar} size={110} bob={false} />
+        <h2 className="font-headline text-4xl font-black">Game closed</h2>
+        <p className="text-white/70">The host ended this game before the last question.</p>
+        {(me.answered ?? 0) > 0 && (
+          <div className="grid w-full max-w-xs grid-cols-2 gap-2">
+            <Stat label="Score" value={(me.score ?? 0).toLocaleString()} />
+            <Stat label="Correct" value={`${me.correct ?? 0}/${me.answered ?? 0}`} />
+          </div>
+        )}
+        <BackButton />
+      </Center>,
+      "neutral",
     );
   }
 

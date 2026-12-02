@@ -11,15 +11,16 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { AnimatePresence, motion } from "framer-motion";
 import { onSnapshot, query, where } from "firebase/firestore";
-import { ArrowLeft, ArrowRight, Check, Download, Flame, Loader2, Play, SkipForward, Trophy, Users, Volume2, VolumeX, X, Zap } from "lucide-react";
+import { ArrowLeft, ArrowRight, Download, Flame, Loader2, Play, SkipForward, Trophy, Users, Volume2, VolumeX, Zap } from "lucide-react";
 
 import { useAuth } from "@/context/auth-context";
 import { useToast } from "@/hooks/use-toast";
 import { getLiveSet } from "@/lib/live/sets";
 import { ranked } from "@/lib/live/scoring";
-import type { LiveAnswer, LiveGame, LivePlayer } from "@/lib/live/types";
+import { KIND_LABEL, type LiveAnswer, type LiveGame, type LivePlayer } from "@/lib/live/types";
 import {
   answersCol,
+  deleteLiveGame,
   endLiveGame,
   gameRef,
   openQuestion,
@@ -31,7 +32,8 @@ import {
   startIntro,
 } from "@/services/live-service";
 import { Avatar } from "@/components/live/avatar";
-import { ArenaBackground, ArenaLogo, Confetti, CountUp, LivePill, TimerRing, optStyle } from "@/components/live/arena-ui";
+import { ArenaBackground, ArenaLogo, Confetti, CountUp, LivePill, TimerRing } from "@/components/live/arena-ui";
+import { Exhibit, HostAnswerArea, HostRevealCenter, KindBadge } from "@/components/live/kinds";
 import { isMuted, setMuted, sfx, unlockAudio } from "@/components/live/sfx";
 import { LivePreviewContext } from "@/components/live/preview";
 
@@ -197,13 +199,13 @@ export function HostScreen({ gameId }: { gameId: string }) {
     if (!game || !set || preview || game.status !== "question" || revealedFor.current === game.current) return;
     revealedFor.current = game.current;
     try {
-      await revealQuestion(game, set, players);
+      await revealQuestion(game, set);
     } catch (e) {
       revealedFor.current = -1;
       console.error(e);
       toast({ variant: "destructive", title: "Could not mark the answers", description: String((e as Error)?.message ?? e) });
     }
-  }, [game, set, players, toast, preview]);
+  }, [game, set, toast, preview]);
 
   const allIn = players.length > 0 && answers.length >= players.length;
   useEffect(() => {
@@ -242,10 +244,25 @@ export function HostScreen({ gameId }: { gameId: string }) {
   const endNow = () => {
     if (confirm("End this game now for everyone?")) void finish();
   };
+  // nothing has been played in the lobby, so closing it simply removes it
+  const [leaving, setLeaving] = useState(false);
+  const closeLobby = () => {
+    if (!confirm("Close this lobby? Students waiting in it will see that it has closed.")) return;
+    setLeaving(true);
+    void act(async () => {
+      try {
+        await deleteLiveGame(gameId);
+        router.replace("/dashboard/activities");
+      } catch (e) {
+        setLeaving(false);
+        throw e;
+      }
+    });
+  };
 
   /* ---------------- render ---------------- */
 
-  if (loading || (!game && !notFound)) {
+  if (loading || leaving || (!game && !notFound)) {
     return (
       <div className="relative isolate flex min-h-dvh items-center justify-center text-white">
         <ArenaBackground />
@@ -298,6 +315,11 @@ export function HostScreen({ gameId }: { gameId: string }) {
           >
             {muted ? <VolumeX className="h-4 w-4" /> : <Volume2 className="h-4 w-4" />}
           </button>
+          {game.status === "lobby" && (
+            <button onClick={closeLobby} className="rounded-full px-3 py-1 text-xs font-semibold text-white/60 hover:bg-white/10 hover:text-white">
+              Close lobby
+            </button>
+          )}
           {game.status !== "ended" && game.status !== "lobby" && (
             <button onClick={endNow} className="rounded-full px-3 py-1 text-xs font-semibold text-white/60 hover:bg-white/10 hover:text-white">
               End game
@@ -402,6 +424,11 @@ export function HostScreen({ gameId }: { gameId: string }) {
               <motion.p initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ delay: 0.3 }} className="mt-2 rounded-full bg-white/10 px-4 py-1.5 text-lg font-semibold">
                 {game.intro.topic}
               </motion.p>
+              {game.intro.kind && game.intro.kind !== "choice" && (
+                <motion.div initial={{ y: 12, opacity: 0 }} animate={{ y: 0, opacity: 1 }} transition={{ delay: 0.45 }} className="mt-3 inline-flex items-center gap-2 rounded-2xl bg-white px-5 py-2 text-xl font-black text-[#0d1338]">
+                  {KIND_LABEL[game.intro.kind]}
+                </motion.div>
+              )}
               {game.intro.double && (
                 <motion.div
                   initial={{ scale: 0, rotate: -10 }}
@@ -422,12 +449,18 @@ export function HostScreen({ gameId }: { gameId: string }) {
           {(status === "question" || status === "reveal") && game.q && (
             <motion.section key={`q-${cur}`} initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="flex flex-1 flex-col gap-4">
               <motion.div initial={{ y: -30, opacity: 0 }} animate={{ y: 0, opacity: 1 }} className="rounded-3xl bg-white px-5 py-5 text-center shadow-2xl sm:px-8">
-                <p className="text-xs font-bold uppercase tracking-[0.2em] text-[#f7861e]">
+                <p className="flex flex-wrap items-center justify-center gap-2 text-xs font-bold uppercase tracking-[0.2em] text-[#f7861e]">
+                  <KindBadge q={game.q} dark />
                   {game.q.topic} · Question {cur + 1}/{game.total}
-                  {game.q.double && <span className="ml-2 rounded-full bg-amber-400 px-2 py-0.5 text-[#0d1338]">⚡ Double points</span>}
+                  {game.q.double && <span className="rounded-full bg-amber-400 px-2 py-0.5 text-[#0d1338]">⚡ Double points</span>}
                 </p>
                 <h2 className="mt-2 font-headline text-2xl font-black leading-tight text-[#0d1338] sm:text-3xl lg:text-4xl">{game.q.text}</h2>
               </motion.div>
+              {game.q.exhibit && (
+                <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.2 }} className="mx-auto w-full max-w-4xl">
+                  <Exhibit text={game.q.exhibit} />
+                </motion.div>
+              )}
 
               <div className="grid flex-1 grid-cols-1 items-center gap-4 md:grid-cols-[auto_minmax(0,1fr)_auto]">
                 {/* left */}
@@ -447,13 +480,7 @@ export function HostScreen({ gameId }: { gameId: string }) {
                 </div>
 
                 {/* center */}
-                <div className="min-h-[12rem]">
-                  {status === "question" ? (
-                    <AnsweredCloud players={players} answers={answers} />
-                  ) : (
-                    game.reveal && <RevealChart options={game.q.options} counts={game.reveal.counts} correct={game.reveal.correct} explain={game.reveal.explain} />
-                  )}
-                </div>
+                <div className="min-h-[12rem]">{status === "question" ? <AnsweredCloud players={players} answers={answers} /> : game.reveal && <HostRevealCenter q={game.q} reveal={game.reveal} />}</div>
 
                 {/* right */}
                 <div className="flex justify-center">
@@ -478,34 +505,7 @@ export function HostScreen({ gameId }: { gameId: string }) {
               </div>
 
               {/* answers */}
-              <div className={`grid gap-3 ${game.q.options.length === 2 ? "grid-cols-2" : "grid-cols-1 sm:grid-cols-2"}`}>
-                {game.q.options.map((o, i) => {
-                  const st = optStyle(game.q!.options, i);
-                  const Icon = st.icon;
-                  const rev = status === "reveal" && game.reveal;
-                  const right = rev && game.reveal!.correct === i;
-                  return (
-                    <motion.div
-                      key={i}
-                      initial={{ y: 30, opacity: 0 }}
-                      animate={{ y: 0, opacity: rev && !right ? 0.3 : 1, scale: right ? 1.02 : 1 }}
-                      transition={{ delay: status === "question" ? i * 0.08 : 0, type: "spring", stiffness: 260, damping: 22 }}
-                      className={`relative flex min-h-[4.5rem] items-center gap-4 overflow-hidden rounded-2xl bg-gradient-to-br px-5 py-4 shadow-lg ${st.grad} ${right ? "ring-4 ring-white" : ""}`}
-                    >
-                      <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-white/20">
-                        <Icon className="h-6 w-6" strokeWidth={2.5} />
-                      </span>
-                      <span className="flex-1 text-lg font-bold leading-snug sm:text-xl">{o}</span>
-                      {right && (
-                        <motion.span initial={{ scale: 0, rotate: -45 }} animate={{ scale: 1, rotate: 0 }} transition={{ type: "spring", stiffness: 400, damping: 12, delay: 0.2 }} className="flex h-10 w-10 items-center justify-center rounded-full bg-white text-emerald-600">
-                          <Check className="h-6 w-6" strokeWidth={4} />
-                        </motion.span>
-                      )}
-                      {rev && !right && <X className="h-6 w-6 text-white/80" strokeWidth={3} />}
-                    </motion.div>
-                  );
-                })}
-              </div>
+              <HostAnswerArea q={game.q} reveal={status === "reveal" ? game.reveal : null} />
 
               <div className="flex justify-end">
                 {status === "question" ? (
@@ -591,40 +591,6 @@ function AnsweredCloud({ players, answers }: { players: LivePlayer[]; answers: L
           </motion.div>
         ))}
       </AnimatePresence>
-    </div>
-  );
-}
-
-/** bars grow to show how many picked each answer */
-function RevealChart({ options, counts, correct, explain }: { options: string[]; counts: number[]; correct: number; explain: string }) {
-  const max = Math.max(1, ...counts);
-  return (
-    <div className="flex h-full flex-col justify-end gap-3">
-      <div className="flex h-44 items-end justify-center gap-4 sm:gap-8">
-        {options.map((_, i) => {
-          const st = optStyle(options, i);
-          const Icon = st.icon;
-          return (
-            <div key={i} className="flex w-16 flex-col items-center justify-end gap-1 sm:w-20">
-              <motion.span initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ delay: 0.7 }} className="font-headline text-2xl font-black">
-                {counts[i] ?? 0}
-              </motion.span>
-              <motion.div
-                className={`w-full rounded-t-xl bg-gradient-to-t ${st.grad} ${i === correct ? "ring-4 ring-white" : "opacity-60"}`}
-                initial={{ height: 6 }}
-                animate={{ height: 6 + ((counts[i] ?? 0) / max) * 120 }}
-                transition={{ type: "spring", stiffness: 120, damping: 16, delay: 0.15 + i * 0.08 }}
-              />
-              <span className={`flex h-8 w-8 items-center justify-center rounded-lg ${i === correct ? "bg-white text-emerald-600" : "bg-white/15"}`}>
-                {i === correct ? <Check className="h-5 w-5" strokeWidth={3} /> : <Icon className="h-4 w-4" />}
-              </span>
-            </div>
-          );
-        })}
-      </div>
-      <motion.p initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.9 }} className="mx-auto max-w-2xl rounded-2xl bg-white/10 px-4 py-2 text-center text-sm font-semibold sm:text-base">
-        💡 {explain}
-      </motion.p>
     </div>
   );
 }

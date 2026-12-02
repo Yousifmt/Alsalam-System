@@ -11,11 +11,18 @@ import type { Timestamp } from "firebase/firestore";
 
 export type LiveStatus = "lobby" | "intro" | "question" | "reveal" | "leaderboard" | "podium" | "ended";
 
-/** a question in a set (host only: it holds the answer) */
-export interface LiveQuestion {
+/**
+ * Question kinds:
+ *  choice  one right answer out of 2–4 (True/False when the options are exactly "True", "False")
+ *  multi   select all that apply (the player is told how many)
+ *  order   put the items in the right order (listed here in the RIGHT order; players get them shuffled)
+ *  slider  pick a number on a scale
+ *  type    type a short answer (any of `accept` counts)
+ */
+export type LiveKind = "choice" | "multi" | "order" | "slider" | "type";
+
+interface QBase {
   text: string;
-  options: string[];
-  correct: number;
   /** seconds to answer */
   time: number;
   /** shown after the reveal */
@@ -24,7 +31,19 @@ export interface LiveQuestion {
   topic: string;
   /** worth double points */
   double?: boolean;
+  /** a log line / alert / snippet shown with the question (monospace) */
+  exhibit?: string;
 }
+export type ChoiceQ = QBase & { kind?: "choice"; options: string[]; correct: number };
+export type MultiQ = QBase & { kind: "multi"; options: string[]; correct: number[] };
+export type OrderQ = QBase & { kind: "order"; options: string[] };
+export type SliderQ = QBase & { kind: "slider"; min: number; max: number; step?: number; unit?: string; correct: number; tolerance?: number };
+export type TypeQ = QBase & { kind: "type"; accept: string[]; answer: string; placeholder?: string };
+
+/** a question in a set (host only: it holds the answer) */
+export type LiveQuestion = ChoiceQ | MultiQ | OrderQ | SliderQ | TypeQ;
+
+export const kindOf = (q: { kind?: LiveKind } | null | undefined): LiveKind => q?.kind ?? "choice";
 
 export interface LiveSet {
   id: string;
@@ -36,17 +55,46 @@ export interface LiveSet {
 
 /** what the players are sent while a question is open — no answer in it */
 export interface PublicQuestion {
+  kind: LiveKind;
   text: string;
-  options: string[];
   time: number;
   topic: string;
   double: boolean;
+  exhibit?: string | null;
+  /** choice / multi / order (order: shuffled) */
+  options?: string[];
+  /** multi: how many to pick */
+  count?: number;
+  /** slider */
+  min?: number;
+  max?: number;
+  step?: number;
+  unit?: string;
+  /** type */
+  placeholder?: string;
 }
 
 export interface LiveReveal {
-  correct: number;
-  /** how many players picked each option */
-  counts: number[];
+  kind?: LiveKind;
+  /** choice: the right option */
+  correct?: number;
+  /** multi: the right options */
+  correctSet?: number[];
+  /** order: the right order */
+  correctOrder?: string[];
+  /** slider: the right number */
+  correctValue?: number;
+  tolerance?: number;
+  /** type: the answer as shown */
+  answer?: string;
+  /** choice/multi: picks per option · slider: answers per bucket */
+  counts?: number[];
+  /** slider: the buckets of the histogram */
+  buckets?: { from: number; to: number }[];
+  /** slider: the average guess */
+  avg?: number | null;
+  /** type: the most common answers */
+  words?: { text: string; count: number; ok: boolean }[];
   answered: number;
   correctCount: number;
   fastest: { name: string; ms: number } | null;
@@ -69,12 +117,14 @@ export interface LiveGame {
   current: number;
   total: number;
   /** "Question 3 of 10" splash */
-  intro: { n: number; topic: string; double: boolean } | null;
+  intro: { n: number; topic: string; double: boolean; kind?: LiveKind } | null;
   q: PublicQuestion | null;
   startedAt: Timestamp | null;
   reveal: LiveReveal | null;
   createdAt: Timestamp | null;
   endedAt?: Timestamp | null;
+  /** ended by the admin before the podium */
+  closedEarly?: boolean;
   playerCount?: number;
   winner?: { name: string; score: number; avatar: number } | null;
 }
@@ -101,9 +151,22 @@ export interface LivePlayer {
   prevRank?: number;
 }
 
+/** what a player sends: `choice` for choice questions, `value` for the others */
+export type AnswerValue = number | number[] | string;
+
 export interface LiveAnswer {
   uid: string;
   q: number;
-  choice: number;
+  choice?: number;
+  value?: AnswerValue;
   at: Timestamp | null;
 }
+
+/** a friendly name for each kind (intro screen, chips) */
+export const KIND_LABEL: Record<LiveKind, string> = {
+  choice: "Pick one",
+  multi: "Select all that apply",
+  order: "Put in order",
+  slider: "Guess the number",
+  type: "Type the answer",
+};
