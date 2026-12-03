@@ -18,7 +18,7 @@ import { db } from "@/lib/firebase";
 import { useAuth } from "@/context/auth-context";
 import { ranked } from "@/lib/live/scoring";
 import type { AnswerValue, LiveGame, LivePlayer } from "@/lib/live/types";
-import { gameRef, joinLiveGame, playerRef, playersCol, readGame, sendLiveAnswer } from "@/services/live-service";
+import { gameRef, joinLiveGame, playerRef, readGame, sendLiveAnswer } from "@/services/live-service";
 import { AVATAR_COUNT, AVATAR_NAMES, Avatar, FEMALE_AVATARS, MALE_AVATARS } from "@/components/live/avatar";
 import { ArenaBackground, ArenaLogo, Confetti, CountUp, LivePill, shortName, useSecondsLeft } from "@/components/live/arena-ui";
 import { AnswerSummary, Exhibit, KindBadge, KindHint, PlayerAnswer, QuestionText, answerIcon, rightAnswerText, type MyAnswer } from "@/components/live/kinds";
@@ -114,12 +114,8 @@ export function PlayerScreen({ gameId }: { gameId: string }) {
   const status = game?.status;
   const cur = game?.current ?? -1;
 
-  // the other players are only watched in the lobby (to count them). During the game the
-  // host's ranking list in the game document is used: far less data on every phone.
-  useEffect(() => {
-    if (!uid || !me || preview || status !== "lobby") return;
-    return onSnapshot(playersCol(gameId), (s) => setPlayers(s.docs.map((d) => d.data() as LivePlayer)));
-  }, [gameId, uid, !!me, status]); // eslint-disable-line react-hooks/exhaustive-deps
+  // The phones never watch the players list: with a big class every join would reach every
+  // phone. The lobby count comes from the host (game.playerCount), the ranking from game.board.
 
   const statusRef = useRef(status);
   statusRef.current = status;
@@ -337,7 +333,7 @@ export function PlayerScreen({ gameId }: { gameId: string }) {
           {[0, 1, 2].map((i) => (
             <span key={i} className="arena-hop h-2.5 w-2.5 rounded-full bg-[#f7861e]" style={{ animationDelay: `${i * 0.15}s` }} />
           ))}
-          <span className="ml-1 text-sm">{players.length} in the arena</span>
+          <span className="ml-1 text-sm">{Math.max(game.playerCount ?? 0, players.length, 1)} in the arena</span>
         </div>
         <button onClick={() => setPicking(true)} className="rounded-xl bg-white/10 px-4 py-2 text-sm font-semibold hover:bg-white/20">
           Change agent
@@ -574,7 +570,7 @@ function QuestionTimer({ endsAt, total }: { endsAt: number | null; total: number
       <div className="h-3 flex-1 overflow-hidden rounded-full bg-white/15">
         <div
           className={`h-full w-full origin-left rounded-full ${urgent ? "bg-rose-500" : "bg-[#f7861e]"}`}
-          style={{ transform: `scaleX(${Math.max(0, secs / total)})`, transition: "transform 0.3s ease-out, background-color 0.3s" }}
+          style={{ transform: `scaleX(${Math.max(0, secs / total)})`, transition: "transform 0.3s ease-out, background-color 0.3s", willChange: "transform" }}
         />
       </div>
       <span className={`w-8 text-right font-headline text-2xl font-black tabular-nums ${urgent ? "text-rose-300" : ""}`}>{secs}</span>

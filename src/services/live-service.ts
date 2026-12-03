@@ -119,6 +119,11 @@ export async function revealQuestion(game: LiveGame, set: LiveSet) {
   });
 }
 
+/** the lobby head-count shown on the phones (the host sends it at most every ~1.5 s) */
+export async function setLobbyCount(gameId: string, n: number) {
+  await updateDoc(gameRef(gameId), { playerCount: n });
+}
+
 export async function showLeaderboard(gameId: string) {
   await updateDoc(gameRef(gameId), { status: "leaderboard" });
 }

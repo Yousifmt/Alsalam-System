@@ -27,6 +27,7 @@ import {
   playersCol,
   readGame,
   revealQuestion,
+  setLobbyCount,
   showLeaderboard,
   showPodium,
   startIntro,
@@ -112,10 +113,33 @@ export function HostScreen({ gameId }: { gameId: string }) {
   /* ---------------- sounds for events ---------------- */
 
   const prevPlayers = useRef(0);
+  const lastJoinSound = useRef(0);
   useEffect(() => {
-    if (players.length > prevPlayers.current && status === "lobby" && prevPlayers.current > 0) sfx.join();
+    // one "pop" per ~150 ms at most: 60 students joining together don't pile up 60 sounds
+    if (players.length > prevPlayers.current && status === "lobby" && prevPlayers.current > 0 && Date.now() - lastJoinSound.current > 150) {
+      lastJoinSound.current = Date.now();
+      sfx.join();
+    }
     prevPlayers.current = players.length;
   }, [players.length, status]);
+
+  // The phones don't watch the players list (every join would go to every phone: 60 × 60
+  // updates in a rush). The host publishes the head-count instead, at most every ~1.5 s.
+  const countRef = useRef(0);
+  countRef.current = players.length;
+  const countTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const sentCount = useRef(-1);
+  useEffect(() => {
+    if (preview || status !== "lobby" || countTimer.current || players.length === sentCount.current) return;
+    countTimer.current = setTimeout(() => {
+      countTimer.current = null;
+      sentCount.current = countRef.current;
+      setLobbyCount(gameId, countRef.current).catch(() => {});
+    }, 1500);
+  }, [players.length, status, preview, gameId]);
+  useEffect(() => () => {
+    if (countTimer.current) clearTimeout(countTimer.current);
+  }, []);
 
   const prevAnswers = useRef(0);
   useEffect(() => {
@@ -392,7 +416,7 @@ export function HostScreen({ gameId }: { gameId: string }) {
                 </div>
               </div>
 
-              <div className="relative flex min-h-[20rem] flex-col rounded-3xl border border-white/10 bg-white/[0.04] p-5">
+              <div className="relative flex min-h-[20rem] flex-col rounded-3xl border border-white/10 bg-white/[0.04] p-5 lg:max-h-[calc(100dvh-6.5rem)]">
                 <div className="mb-4 flex items-end justify-between">
                   <p className="font-headline text-xl font-black">Players in the arena</p>
                   <motion.span key={players.length} initial={{ scale: 1.6, color: "#f7861e" }} animate={{ scale: 1, color: "#ffffff" }} className="font-headline text-5xl font-black tabular-nums">
@@ -409,7 +433,7 @@ export function HostScreen({ gameId }: { gameId: string }) {
                     Waiting for players…
                   </div>
                 ) : (
-                  <div className="flex flex-wrap content-start gap-x-3 gap-y-4">
+                  <div className="thin-scroll -mr-2 flex min-h-0 flex-wrap content-start gap-x-3 gap-y-4 overflow-y-auto pr-2">
                     <AnimatePresence>
                       {[...players]
                         .sort((a, b) => (a.joinedAt?.toMillis?.() ?? 0) - (b.joinedAt?.toMillis?.() ?? 0))

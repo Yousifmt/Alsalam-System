@@ -124,7 +124,8 @@ export function TimerRing({ endsAt, remaining: fixed, total, size = 120 }: { end
   const frac = Math.max(0, Math.min(1, secs / total));
   const urgent = remaining <= 5;
   return (
-    <div className={`relative ${urgent && secs > 0 ? "arena-pulse" : ""}`} style={{ width: size, height: size }}>
+    // its own layer (contain + will-change): the once-a-second redraw stays inside this small box
+    <div className={`relative ${urgent && secs > 0 ? "arena-pulse" : ""}`} style={{ width: size, height: size, contain: "strict", willChange: "transform" }}>
       <svg viewBox="0 0 100 100" className="h-full w-full -rotate-90">
         <circle cx="50" cy="50" r={r} fill="rgba(255,255,255,0.08)" stroke="rgba(255,255,255,0.15)" strokeWidth="8" />
         <circle
@@ -137,7 +138,7 @@ export function TimerRing({ endsAt, remaining: fixed, total, size = 120 }: { end
           strokeLinecap="round"
           strokeDasharray={c}
           strokeDashoffset={c * (1 - frac)}
-          style={{ transition: "stroke-dashoffset 0.3s ease-out, stroke 0.3s" }}
+          style={{ transition: "stroke 0.3s" }}
         />
       </svg>
       <div className={`absolute inset-0 flex items-center justify-center font-black tabular-nums ${urgent ? "text-rose-300" : "text-white"}`} style={{ fontSize: size * 0.36 }}>
