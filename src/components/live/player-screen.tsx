@@ -18,11 +18,12 @@ import { db } from "@/lib/firebase";
 import { useAuth } from "@/context/auth-context";
 import { ranked } from "@/lib/live/scoring";
 import type { AnswerValue, LiveGame, LivePlayer } from "@/lib/live/types";
-import { gameRef, joinLiveGame, playerRef, readGame, sendLiveAnswer } from "@/services/live-service";
+import { gameRef, joinLiveGame, kickFirestore, playerRef, readGame, sendLiveAnswer } from "@/services/live-service";
 import { AVATAR_COUNT, AVATAR_NAMES, Avatar, FEMALE_AVATARS, MALE_AVATARS } from "@/components/live/avatar";
 import { ArenaBackground, ArenaLogo, Confetti, CountUp, LivePill, shortName, useSecondsLeft } from "@/components/live/arena-ui";
 import { AnswerSummary, Exhibit, KindBadge, KindHint, PlayerAnswer, QuestionText, answerIcon, rightAnswerText, type MyAnswer } from "@/components/live/kinds";
 import { LivePreviewContext } from "@/components/live/preview";
+import { useLiveWake } from "@/components/live/use-wake";
 
 /** the host's podium takes this long; players wait before seeing their place (no spoilers) */
 const PODIUM_SUSPENSE_MS = 11500;
@@ -63,6 +64,7 @@ export function PlayerScreen({ gameId }: { gameId: string }) {
   /** my answer to the current question */
   const [mine, setMine] = useState<(MyAnswer & { q: number; ms: number | null }) | null>(null);
   const [sendError, setSendError] = useState("");
+  useLiveWake();
 
   useEffect(() => {
     if (!loading && !user && !preview) router.replace("/");
@@ -130,7 +132,8 @@ export function PlayerScreen({ gameId }: { gameId: string }) {
           if (!g) return;
           setGame((prev) => (!prev || prev.status !== g.status || prev.current !== g.current || (!prev.reveal && !!g.reveal) || (!prev.board && !!g.board) ? g : prev));
         })
-        .catch(() => {});
+        // can't reach the server: restart the connection so the live updates come back
+        .catch(() => void kickFirestore());
       // my own score only changes when an answer is revealed
       if (!["reveal", "leaderboard", "podium", "ended"].includes(statusRef.current ?? "")) return;
       getDocFromServer(playerRef(gameId, uid))

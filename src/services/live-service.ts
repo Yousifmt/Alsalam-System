@@ -3,7 +3,9 @@ import {
   addDoc,
   collection,
   deleteDoc,
+  disableNetwork,
   doc,
+  enableNetwork,
   getDoc,
   getDocs,
   query,
@@ -36,6 +38,25 @@ export const readGame = (s: DocumentSnapshot<DocumentData>): LiveGame | null => 
   if (g.reveal && !g.reveal.kind) g.reveal = { ...g.reveal, kind: "choice" };
   return g;
 };
+
+/* ------------------------------------------------------------------ connection */
+
+let lastKick = 0;
+/**
+ * After a laptop sleeps, a tab is frozen in the background or the Wi-Fi drops, Firestore can
+ * wait a long time before reconnecting (only a refresh helped). This restarts the connection
+ * at once; the live listeners then catch up by themselves. At most every 15 s.
+ */
+export async function kickFirestore() {
+  if (Date.now() - lastKick < 15000) return;
+  lastKick = Date.now();
+  try {
+    await disableNetwork(db);
+    await enableNetwork(db);
+  } catch {
+    /* ignore */
+  }
+}
 
 /* ------------------------------------------------------------------ host (admin) */
 
@@ -78,13 +99,11 @@ export async function startIntro(gameId: string, set: LiveSet, index: number) {
 
 /** the question opens: players get it WITHOUT the answer; the server stamps the start time */
 export async function openQuestion(gameId: string, set: LiveSet, index: number) {
-  const pub: PublicQuestion = toPublic(set.questions[index]);
-  await runTransaction(db, async (tx) => {
-    const g = (await tx.get(gameRef(gameId))).data();
-    // already opened (the host screen is open on a second device): keep the first start time
-    if (!g || g.status !== "intro" || g.current !== index) return;
-    tx.update(gameRef(gameId), { status: "question", current: index, q: pub, startedAt: serverTimestamp() });
-  });
+  // One plain write: it shows on the projector at once and reaches the phones in one trip
+  // (a transaction needed two trips, which was the pause after the get-ready bar).
+  // The shuffle is fixed per game + question, so a second host screen writes the same question.
+  const pub: PublicQuestion = toPublic(set.questions[index], `${gameId}:${index}`);
+  await updateDoc(gameRef(gameId), { status: "question", current: index, q: pub, startedAt: serverTimestamp() });
 }
 
 /**

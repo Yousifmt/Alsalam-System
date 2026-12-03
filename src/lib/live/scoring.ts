@@ -25,17 +25,43 @@ export const normText = (s: string) =>
     .trim();
 const compact = (s: string) => normText(s).replace(/\s/g, "");
 
+/** a repeatable random sequence from a text seed (the same seed always gives the same order) */
+function seeded(seed: string) {
+  let h = 2166136261;
+  for (const c of seed) h = Math.imul(h ^ c.charCodeAt(0), 16777619);
+  return () => {
+    h = Math.imul(h ^ (h >>> 15), 2246822507);
+    h = Math.imul(h ^ (h >>> 13), 3266489909);
+    return ((h ^= h >>> 16) >>> 0) / 4294967296;
+  };
+}
+let rnd: () => number = Math.random;
+
 const shuffle = <T,>(a: T[]) => {
   const b = [...a];
   for (let i = b.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1));
+    const j = Math.floor(rnd() * (i + 1));
     [b[i], b[j]] = [b[j], b[i]];
   }
   return b;
 };
 
 /** what the players are sent: no answer in it, the "order" items shuffled */
-export function toPublic(q: LiveQuestion): PublicQuestion {
+/**
+ * What the players are sent: no answer in it, the "order"/"match"/"sort" items shuffled.
+ * With a `seed` (game id + question number) the shuffle is always the same, so a second host
+ * screen opening the same question sends exactly the same question.
+ */
+export function toPublic(q: LiveQuestion, seed?: string): PublicQuestion {
+  rnd = seed ? seeded(seed) : Math.random;
+  try {
+    return toPublicInner(q);
+  } finally {
+    rnd = Math.random;
+  }
+}
+
+function toPublicInner(q: LiveQuestion): PublicQuestion {
   const base = { kind: kindOf(q), text: q.text, time: q.time, topic: q.topic, double: !!q.double, exhibit: q.exhibit ?? null };
   switch (q.kind) {
     case "multi":

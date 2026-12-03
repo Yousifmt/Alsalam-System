@@ -17,7 +17,8 @@ import { useAuth } from "@/context/auth-context";
 import { useToast } from "@/hooks/use-toast";
 import { LIVE_SETS } from "@/lib/live/sets";
 import type { LiveGame, LiveSet } from "@/lib/live/types";
-import { clearLiveHistory, closeLiveGame, createLiveGame, deleteLiveGame, endAllLiveGames, gamesCol, playersCol, readGame } from "@/services/live-service";
+import { clearLiveHistory, closeLiveGame, createLiveGame, deleteLiveGame, endAllLiveGames, gamesCol, kickFirestore, playersCol, readGame } from "@/services/live-service";
+import { useLiveWake } from "@/components/live/use-wake";
 import { getClasses, type ClassItem } from "@/services/class-service";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -393,6 +394,9 @@ export function LiveGameBanner({ demo }: { demo?: LiveGame[] } = {}) {
   const { user, profile } = useAuth();
   const [games, setGames] = useState<LiveGame[]>(demo ?? []);
   const classId = profile?.classId;
+  /** bumped to start the live listener again after it stopped with an error */
+  const [retry, setRetry] = useState(0);
+  useLiveWake();
 
   useEffect(() => {
     if (!user || demo) return;
@@ -406,19 +410,31 @@ export function LiveGameBanner({ demo }: { demo?: LiveGame[] } = {}) {
           .filter((g): g is LiveGame => !!g && g.open && g.status !== "ended" && targets.includes(g.classId))
           .sort((a, b) => (b.createdAt?.toMillis?.() ?? 0) - (a.createdAt?.toMillis?.() ?? 0)),
       );
-    const stop = onSnapshot(q, (s) => show(s.docs), (e) => console.error(e));
+    let again: ReturnType<typeof setTimeout> | undefined;
+    const stop = onSnapshot(
+      q,
+      (s) => show(s.docs),
+      (e) => {
+        // a listener that errors stops for good: start it again (and wake the connection)
+        console.error(e);
+        void kickFirestore();
+        again = setTimeout(() => setRetry((r) => r + 1), 3000);
+      },
+    );
     // safety net: if the live update is missed (weak Wi-Fi), the LIVE card still appears within seconds
     const t = setInterval(() => {
       if (document.visibilityState !== "visible") return;
       getDocsFromServer(q)
         .then((s) => show(s.docs))
-        .catch(() => {});
+        // can't reach the server: restart the connection so the live updates come back
+        .catch(() => void kickFirestore());
     }, 8000);
     return () => {
       stop();
       clearInterval(t);
+      if (again) clearTimeout(again);
     };
-  }, [user, classId, demo]);
+  }, [user, classId, demo, retry]);
 
   if (!games.length) return null;
   return (

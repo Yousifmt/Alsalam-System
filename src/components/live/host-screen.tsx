@@ -37,8 +37,11 @@ import { ArenaBackground, ArenaLogo, Confetti, CountUp, LivePill, TimerRing, sho
 import { Exhibit, HostAnswerArea, HostRevealCenter, KindBadge, KindHint, QuestionText } from "@/components/live/kinds";
 import { isMusicOn, isMuted, music, setMusicOn, setMuted, sfx, unlockAudio } from "@/components/live/sfx";
 import { LivePreviewContext } from "@/components/live/preview";
+import { useLiveWake } from "@/components/live/use-wake";
 
 const INTRO_MS = 3800;
+/** the question is sent this long before the get-ready bar ends, so it lands right as the bar finishes */
+const SEND_EARLY_MS = 300;
 type AuthUser = NonNullable<ReturnType<typeof useAuth>["user"]>;
 
 export function HostScreen({ gameId }: { gameId: string }) {
@@ -63,6 +66,7 @@ export function HostScreen({ gameId }: { gameId: string }) {
   const isAdmin = role === "admin";
 
   useEffect(() => setMutedState(isMuted()), []);
+  useLiveWake();
   const [musicOn, setMusicOnState] = useState(true);
   useEffect(() => setMusicOnState(isMusicOn()), []);
 
@@ -178,14 +182,18 @@ export function HostScreen({ gameId }: { gameId: string }) {
   );
 
   // intro → the question opens by itself
+  const statusRef = useRef(status);
+  statusRef.current = status;
   const introDone = useRef(-1);
   useEffect(() => {
     if (!game || !set || preview || status !== "intro" || introDone.current === cur) return;
     const i = cur;
     const t = setTimeout(() => {
       introDone.current = i;
+      // already opened from another host screen? then leave it (keeps the first start time)
+      if (statusRef.current !== "intro") return;
       openQuestion(game.id, set, i).catch((e) => console.error(e));
-    }, INTRO_MS);
+    }, INTRO_MS - SEND_EARLY_MS);
     return () => clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [status, cur, set]);
@@ -460,7 +468,7 @@ export function HostScreen({ gameId }: { gameId: string }) {
 
           {/* ================= INTRO ================= */}
           {status === "intro" && game.intro && (
-            <motion.section key={`intro-${cur}`} initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0, scale: 1.05 }} className="flex flex-1 flex-col items-center justify-center text-center">
+            <motion.section key={`intro-${cur}`} initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0, scale: 1.05, transition: { duration: 0.12 } }} className="flex flex-1 flex-col items-center justify-center text-center">
               <motion.p initial={{ y: 20, opacity: 0 }} animate={{ y: 0, opacity: 1 }} className="text-sm font-bold uppercase tracking-[0.35em] text-[#f7861e]">
                 Question
               </motion.p>
@@ -485,7 +493,7 @@ export function HostScreen({ gameId }: { gameId: string }) {
                 </motion.div>
               )}
               <div className="mt-10 h-2 w-72 overflow-hidden rounded-full bg-white/15">
-                <motion.div className="h-full rounded-full bg-[#f7861e]" initial={{ width: "100%" }} animate={{ width: "0%" }} transition={{ duration: INTRO_MS / 1000, ease: "linear" }} />
+                <motion.div className="h-full rounded-full bg-[#f7861e]" initial={{ width: "100%" }} animate={{ width: "0%" }} transition={{ duration: (INTRO_MS - SEND_EARLY_MS) / 1000, ease: "linear" }} />
               </div>
             </motion.section>
           )}

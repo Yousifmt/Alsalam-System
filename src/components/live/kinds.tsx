@@ -826,13 +826,23 @@ export function KindHint({ kind, tf = false, big = false }: { kind?: LiveKind; t
       </div>
     );
   } else if (k === "sort") {
+    // like the real question: each item, with the two group buttons under it
     demo = (
-      <div className="grid w-44 grid-cols-2 gap-2">
-        {[0, 1].map((g) => (
-          <div key={g} className={`flex h-16 flex-col items-center justify-end gap-1 rounded-lg p-1 ring-2 ${g ? "ring-[#f7861e]/60" : "ring-sky-400/60"}`}>
-            {[0, 1].map((i) => (
-              <span key={i} className={`hint h-4 w-14 rounded ${g ? "bg-[#f7861e]" : "bg-sky-500"}`} style={anim("hint-drop", g * 0.3 + i * 0.6)} />
-            ))}
+      <div className="w-44 space-y-1.5">
+        {[0, 1].map((i) => (
+          <div key={i} className="rounded-md bg-white/10 p-1 ring-1 ring-white/15">
+            <span className="mx-auto mb-1 block h-2 w-20 rounded bg-white/60" />
+            <div className="grid grid-cols-2 gap-1">
+              {[0, 1].map((g) => {
+                const picked = g === i; // item 1 → first group, item 2 → second group
+                return (
+                  <span key={g} className="relative h-4 rounded bg-white/15">
+                    {picked && <span className={`hint absolute inset-0 rounded ring-2 ring-white ${g ? "bg-[#f7861e]" : "bg-sky-500"}`} style={anim("hint-fill", i * 0.7)} />}
+                    {picked && finger(i * 0.7)}
+                  </span>
+                );
+              })}
+            </div>
           </div>
         ))}
       </div>
