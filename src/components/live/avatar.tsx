@@ -104,6 +104,7 @@ export function Avatar({
   id,
   size = 64,
   bob = true,
+  blink,
   crown = false,
   mood = "happy",
   className = "",
@@ -111,6 +112,8 @@ export function Avatar({
   id: number;
   size?: number;
   bob?: boolean;
+  /** blinking eyes; on by default only for big agents (small ones in long lists stay still) */
+  blink?: boolean;
   crown?: boolean;
   mood?: Mood;
   className?: string;
@@ -124,11 +127,10 @@ export function Avatar({
   const r = eyes === "big" ? 10 : 8.5;
 
   return (
-    <motion.div
-      className={`relative inline-block ${className}`}
-      style={{ width: size, height: size }}
-      animate={bob ? { y: [0, -size * 0.07, 0] } : undefined}
-      transition={bob ? { duration: speed, repeat: Infinity, ease: "easeInOut", delay: (i % 5) * 0.15 } : undefined}
+    // bobbing and blinking are CSS animations (globals.css), not JavaScript — 30 agents on screen stay light
+    <div
+      className={`relative inline-block ${bob ? "arena-bob" : ""} ${className}`}
+      style={{ width: size, height: size, ["--bob-d" as string]: `${speed}s`, ["--bob-delay" as string]: `${(i % 5) * 0.15}s` }}
     >
       <svg viewBox="0 0 100 100" width={size} height={size} className="overflow-visible">
         <ellipse cx="50" cy="95" rx="22" ry="4" fill="rgba(0,0,0,0.28)" />
@@ -174,11 +176,7 @@ export function Avatar({
         )}
 
         {/* eyes (they blink) */}
-        <motion.g
-          style={{ transformOrigin: "50px 54px" }}
-          animate={{ scaleY: [1, 1, 0.12, 1] }}
-          transition={{ duration: 3.6 + (i % 3), repeat: Infinity, times: [0, 0.9, 0.95, 1], delay: (i % 4) * 0.4 }}
-        >
+        <g className={(blink ?? size >= 72) ? "arena-blink" : undefined} style={{ ["--blink-d" as string]: `${3.6 + (i % 3)}s`, ["--blink-delay" as string]: `${(i % 4) * 0.4}s` }}>
           {eyes === "cyclops" ? (
             <>
               <circle cx="50" cy="53" r="13" fill="white" />
@@ -208,7 +206,7 @@ export function Avatar({
               <path d={`M${61 + r - 1} ${50 - r / 3} L${61 + r + 3} ${47 - r / 3}`} />
             </g>
           )}
-        </motion.g>
+        </g>
 
         {/* cheeks + mouth */}
         <circle cx="31" cy="67" r="3.6" fill="#ff6b8b" opacity={female ? 0.6 : 0.4} />
@@ -246,7 +244,7 @@ export function Avatar({
           {gear === "antenna" && (
             <>
               <line x1="50" y1="25" x2="50" y2="9" stroke={dark} strokeWidth="3.5" strokeLinecap="round" />
-              <motion.circle cx="50" cy="8" r="5" fill="#fef08a" animate={{ opacity: [1, 0.4, 1] }} transition={{ duration: 1.2, repeat: Infinity }} />
+              <circle className="arena-glow" cx="50" cy="8" r="5" fill="#fef08a" />
             </>
           )}
           {gear === "cap" && (
@@ -304,6 +302,6 @@ export function Avatar({
           </motion.g>
         )}
       </svg>
-    </motion.div>
+    </div>
   );
 }

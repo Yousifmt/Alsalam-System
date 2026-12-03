@@ -2,7 +2,7 @@
 
 /** Live Arena — shared pieces for the host and player screens. */
 
-import { useEffect, useMemo } from "react";
+import { useEffect, useMemo, useState, type CSSProperties } from "react";
 import { animate, motion, useMotionValue, useTransform } from "framer-motion";
 import { Check, X } from "lucide-react";
 import type { ComponentType } from "react";
@@ -53,34 +53,37 @@ export function ArenaBackground({ tone = "navy" }: { tone?: "navy" | "win" | "lo
       : tone === "neutral"
       ? "from-slate-700 via-slate-800 to-slate-950"
       : "from-[#141c4f] via-[#0d1338] to-[#070b22]";
-  const dots = useMemo(
-    () => Array.from({ length: 18 }, (_, i) => ({ i, x: (i * 53) % 100, s: 2 + (i % 3), d: 9 + (i % 5) * 3, delay: (i % 7) * 0.9 })),
-    [],
-  );
   return (
     <div aria-hidden className={`pointer-events-none fixed inset-0 -z-10 overflow-hidden bg-gradient-to-br transition-colors duration-700 ${base}`}>
-      <motion.div
-        className="absolute -left-40 -top-40 h-[34rem] w-[34rem] rounded-full bg-[#f7861e] opacity-20 blur-3xl"
-        animate={{ x: [0, 80, 0], y: [0, 50, 0] }}
-        transition={{ duration: 18, repeat: Infinity, ease: "easeInOut" }}
-      />
-      <motion.div
-        className="absolute -bottom-48 -right-32 h-[36rem] w-[36rem] rounded-full bg-sky-500 opacity-20 blur-3xl"
-        animate={{ x: [0, -70, 0], y: [0, -40, 0] }}
-        transition={{ duration: 22, repeat: Infinity, ease: "easeInOut" }}
+      {/* soft glows: plain gradients — no blur filter and nothing moving, so it costs almost nothing to draw */}
+      <div
+        className="absolute inset-0"
+        style={{
+          background:
+            "radial-gradient(38rem 30rem at 0% 0%, rgba(247,134,30,0.22), transparent 70%), radial-gradient(40rem 32rem at 100% 100%, rgba(14,165,233,0.2), transparent 70%)",
+        }}
       />
       <div className="absolute inset-0 opacity-[0.06] [background-image:linear-gradient(white_1px,transparent_1px),linear-gradient(90deg,white_1px,transparent_1px)] [background-size:46px_46px]" />
-      {dots.map((d) => (
-        <motion.span
+      {DOTS.map((d) => (
+        <span
           key={d.i}
-          className="absolute rounded-full bg-white/40"
-          style={{ left: `${d.x}%`, width: d.s, height: d.s, bottom: -10 }}
-          animate={{ y: [0, -1100], opacity: [0, 0.8, 0] }}
-          transition={{ duration: d.d, repeat: Infinity, delay: d.delay, ease: "linear" }}
+          className="arena-rise absolute rounded-full bg-white/40"
+          style={{ left: `${d.x}%`, width: d.s, height: d.s, bottom: -10, animationDuration: `${d.d}s`, animationDelay: `${d.delay}s` }}
         />
       ))}
     </div>
   );
+}
+
+/** a few drifting particles (CSS only) */
+const DOTS = Array.from({ length: 10 }, (_, i) => ({ i, x: (i * 53 + 7) % 100, s: 2 + (i % 3), d: 11 + (i % 5) * 3, delay: (i % 7) * 1.3 }));
+
+/** long names (e.g. four-part names) shortened to the first two words so they fit their box */
+export function shortName(name: string, max = 22) {
+  const words = (name || "").trim().split(/\s+/);
+  let s = words.slice(0, 2).join(" ");
+  if (s.length > max) s = words[0];
+  return s.length > max ? `${s.slice(0, max - 1)}…` : s;
 }
 
 /* ---------------------------------------------------------------- numbers */
@@ -97,20 +100,31 @@ export function CountUp({ from = 0, to, duration = 1.1, delay = 0, className = "
   return <motion.span className={`tabular-nums ${className}`}>{text}</motion.span>;
 }
 
-/** the circular question timer */
-export function TimerRing({ remaining, total, size = 120 }: { remaining: number; total: number; size?: number }) {
+/** seconds left until `endsAt`, updated 4× a second — only the component using it redraws */
+export function useSecondsLeft(endsAt: number | null | undefined, total: number) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!endsAt) return;
+    setNow(Date.now());
+    const t = setInterval(() => setNow(Date.now()), 250);
+    return () => clearInterval(t);
+  }, [endsAt]);
+  return endsAt ? Math.max(0, (endsAt - now) / 1000) : total;
+}
+
+/** the circular question timer (counts down by itself; `remaining` fixes it, for previews) */
+export function TimerRing({ endsAt, remaining: fixed, total, size = 120 }: { endsAt?: number | null; remaining?: number; total: number; size?: number }) {
+  const live = useSecondsLeft(fixed === undefined ? endsAt : null, total);
+  const remaining = fixed ?? live;
   const r = 44;
   const c = 2 * Math.PI * r;
-  const frac = Math.max(0, Math.min(1, remaining / total));
-  const urgent = remaining <= 5;
   const secs = Math.ceil(Math.max(0, remaining));
+  // the ring moves one step per second (like a clock hand): redrawing it smoothly every frame
+  // was the single heaviest thing on the projector
+  const frac = Math.max(0, Math.min(1, secs / total));
+  const urgent = remaining <= 5;
   return (
-    <motion.div
-      className="relative"
-      style={{ width: size, height: size }}
-      animate={urgent && secs > 0 ? { scale: [1, 1.07, 1] } : { scale: 1 }}
-      transition={urgent ? { duration: 1, repeat: Infinity } : { duration: 0.2 }}
-    >
+    <div className={`relative ${urgent && secs > 0 ? "arena-pulse" : ""}`} style={{ width: size, height: size }}>
       <svg viewBox="0 0 100 100" className="h-full w-full -rotate-90">
         <circle cx="50" cy="50" r={r} fill="rgba(255,255,255,0.08)" stroke="rgba(255,255,255,0.15)" strokeWidth="8" />
         <circle
@@ -123,22 +137,22 @@ export function TimerRing({ remaining, total, size = 120 }: { remaining: number;
           strokeLinecap="round"
           strokeDasharray={c}
           strokeDashoffset={c * (1 - frac)}
-          style={{ transition: "stroke-dashoffset 0.12s linear, stroke 0.3s" }}
+          style={{ transition: "stroke-dashoffset 0.3s ease-out, stroke 0.3s" }}
         />
       </svg>
       <div className={`absolute inset-0 flex items-center justify-center font-black tabular-nums ${urgent ? "text-rose-300" : "text-white"}`} style={{ fontSize: size * 0.36 }}>
         {secs}
       </div>
-    </motion.div>
+    </div>
   );
 }
 
 /* ---------------------------------------------------------------- confetti */
 
-export function Confetti({ count = 60, spread = 900, height = 700, colors = ["#f7861e", "#fbbf24", "#34d399", "#38bdf8", "#a78bfa", "#f472b6"] }: { count?: number; spread?: number; height?: number; colors?: string[] }) {
+export function Confetti({ count = 40, spread = 900, height = 700, colors = ["#f7861e", "#fbbf24", "#34d399", "#38bdf8", "#a78bfa", "#f472b6"] }: { count?: number; spread?: number; height?: number; colors?: string[] }) {
   const bits = useMemo(
     () =>
-      Array.from({ length: count }, (_, i) => ({
+      Array.from({ length: Math.min(count, 60) }, (_, i) => ({
         i,
         x: (Math.random() - 0.5) * spread,
         y: -(height * 0.35 + Math.random() * height * 0.5),
@@ -154,13 +168,22 @@ export function Confetti({ count = 60, spread = 900, height = 700, colors = ["#f
     <div aria-hidden className="pointer-events-none fixed inset-0 z-40 overflow-hidden">
       <div className="absolute left-1/2 top-1/2">
         {bits.map((b) => (
-          <motion.span
+          <span
             key={b.i}
             className={`absolute ${b.circle ? "rounded-full" : "rounded-[2px]"}`}
-            style={{ background: b.c, width: b.w, height: b.circle ? b.w : b.w * 1.8 }}
-            initial={{ x: 0, y: 0, opacity: 1, rotate: 0, scale: 0.4 }}
-            animate={{ x: b.x, y: [b.y, b.y + height * 1.2], opacity: [1, 1, 0], rotate: b.r, scale: 1 }}
-            transition={{ duration: b.d + 1, ease: "easeOut" }}
+            style={
+              {
+                background: b.c,
+                width: b.w,
+                height: b.circle ? b.w : b.w * 1.8,
+                "--x": `${b.x}px`,
+                "--y": `${b.y}px`,
+                "--fall": `${height * 1.2}px`,
+                "--r": `${b.r}deg`,
+                animation: `arena-confetti ${b.d + 1}s cubic-bezier(0.2, 0.7, 0.3, 1) forwards`,
+                willChange: "transform, opacity",
+              } as CSSProperties
+            }
           />
         ))}
       </div>

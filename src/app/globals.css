@@ -190,3 +190,242 @@ html {
     border-radius: 9999px;
   }
 }
+
+/* ------------------------------------------------------------------ Live Arena
+ * Light CSS animations: they only move/fade elements (transform/opacity), which the
+ * browser does on the GPU without re-running any JavaScript — smooth on weak phones too.
+ */
+@keyframes arena-bob {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-7%);
+  }
+}
+@keyframes arena-blink {
+  0%,
+  90%,
+  100% {
+    transform: scaleY(1);
+  }
+  95% {
+    transform: scaleY(0.12);
+  }
+}
+@keyframes arena-glow {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.4;
+  }
+}
+@keyframes arena-rise {
+  0% {
+    transform: translateY(0);
+    opacity: 0;
+  }
+  10% {
+    opacity: 0.8;
+  }
+  100% {
+    transform: translateY(-110vh);
+    opacity: 0;
+  }
+}
+@keyframes arena-pulse {
+  0%,
+  100% {
+    transform: scale(1);
+  }
+  50% {
+    transform: scale(1.07);
+  }
+}
+@keyframes arena-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@keyframes arena-confetti {
+  0% {
+    transform: translate(0, 0) rotate(0deg) scale(0.4);
+    opacity: 1;
+  }
+  30% {
+    transform: translate(calc(var(--x) * 0.5), var(--y)) rotate(calc(var(--r) * 0.3)) scale(1);
+    opacity: 1;
+  }
+  80% {
+    opacity: 1;
+  }
+  100% {
+    transform: translate(var(--x), calc(var(--y) + var(--fall))) rotate(var(--r)) scale(1);
+    opacity: 0;
+  }
+}
+.arena-bob {
+  animation: arena-bob var(--bob-d, 2s) ease-in-out var(--bob-delay, 0s) infinite;
+  will-change: transform;
+}
+.arena-blink {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: arena-blink var(--blink-d, 4s) linear var(--blink-delay, 0s) infinite;
+}
+.arena-glow {
+  animation: arena-glow 1.2s ease-in-out infinite;
+}
+.arena-rise {
+  opacity: 0;
+  animation-name: arena-rise;
+  animation-timing-function: linear;
+  animation-iteration-count: infinite;
+  will-change: transform;
+}
+.arena-pulse {
+  animation: arena-pulse 1s ease-in-out infinite;
+}
+.arena-spin {
+  animation: arena-spin 10s linear infinite;
+}
+
+/* "how to answer" hints on the get-ready screen */
+@keyframes hint-pick {
+  0%,
+  35% {
+    transform: scale(1);
+    box-shadow: 0 0 0 0 transparent;
+  }
+  45%,
+  85% {
+    transform: scale(1.1);
+    box-shadow: 0 0 0 3px #fff;
+  }
+  100% {
+    transform: scale(1);
+    box-shadow: 0 0 0 0 transparent;
+  }
+}
+@keyframes hint-press {
+  0%,
+  25% {
+    transform: translate(16px, 18px);
+    opacity: 0;
+  }
+  38% {
+    transform: translate(0, 0);
+    opacity: 1;
+  }
+  46% {
+    transform: translate(0, 0) scale(0.8);
+  }
+  54%,
+  85% {
+    transform: translate(0, 0) scale(1);
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+@keyframes hint-slide {
+  0%,
+  10% {
+    transform: translateX(44px);
+    opacity: 0;
+  }
+  30%,
+  85% {
+    transform: translateX(0);
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+@keyframes hint-drop {
+  0%,
+  10% {
+    transform: translateY(-22px);
+    opacity: 0;
+  }
+  30%,
+  85% {
+    transform: translateY(0);
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+@keyframes hint-fill {
+  0%,
+  25% {
+    opacity: 0;
+  }
+  40%,
+  85% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+.hint {
+  animation-duration: 2.8s;
+  animation-iteration-count: infinite;
+  animation-fill-mode: both;
+  animation-timing-function: ease-in-out;
+}
+@media (prefers-reduced-motion: reduce) {
+  .arena-bob,
+  .arena-blink,
+  .arena-rise,
+  .arena-spin,
+  .hint {
+    animation: none;
+  }
+}
+@keyframes arena-ring {
+  from {
+    transform: scale(1);
+    opacity: 0.7;
+  }
+  to {
+    transform: scale(1.7);
+    opacity: 0;
+  }
+}
+@keyframes arena-wiggle {
+  0%,
+  100% {
+    transform: rotate(-6deg);
+  }
+  50% {
+    transform: rotate(6deg);
+  }
+}
+@keyframes arena-hop {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-8px);
+  }
+}
+.arena-hop {
+  animation: arena-hop 0.8s ease-in-out infinite;
+}
+@keyframes arena-callout {
+  from {
+    box-shadow: 0 0 0 0 rgba(247, 134, 30, 0.6);
+  }
+  to {
+    box-shadow: 0 0 0 14px rgba(247, 134, 30, 0);
+  }
+}

@@ -7,25 +7,27 @@
  * the time of each answer, and only the host can write scores.
  */
 
-import { useContext, useEffect, useMemo, useState } from "react";
+import { useContext, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { motion } from "framer-motion";
-import { doc, getDoc, onSnapshot } from "firebase/firestore";
+import { doc, getDoc, getDocFromServer, onSnapshot } from "firebase/firestore";
 import { ArrowLeft, Check, Clock, Flame, Loader2, Trophy, X, Zap } from "lucide-react";
 
 import { db } from "@/lib/firebase";
 import { useAuth } from "@/context/auth-context";
 import { ranked } from "@/lib/live/scoring";
-import { KIND_LABEL, type AnswerValue, type LiveGame, type LivePlayer } from "@/lib/live/types";
+import type { AnswerValue, LiveGame, LivePlayer } from "@/lib/live/types";
 import { gameRef, joinLiveGame, playerRef, playersCol, readGame, sendLiveAnswer } from "@/services/live-service";
 import { AVATAR_COUNT, AVATAR_NAMES, Avatar, FEMALE_AVATARS, MALE_AVATARS } from "@/components/live/avatar";
-import { ArenaBackground, ArenaLogo, Confetti, CountUp, LivePill } from "@/components/live/arena-ui";
-import { AnswerSummary, Exhibit, KindBadge, PlayerAnswer, QuestionText, answerIcon, rightAnswerText, type MyAnswer } from "@/components/live/kinds";
+import { ArenaBackground, ArenaLogo, Confetti, CountUp, LivePill, shortName, useSecondsLeft } from "@/components/live/arena-ui";
+import { AnswerSummary, Exhibit, KindBadge, KindHint, PlayerAnswer, QuestionText, answerIcon, rightAnswerText, type MyAnswer } from "@/components/live/kinds";
 import { LivePreviewContext } from "@/components/live/preview";
 
 /** the host's podium takes this long; players wait before seeing their place (no spoilers) */
 const PODIUM_SUSPENSE_MS = 11500;
+/** how often a phone double-checks the game with the server, in case a live update was missed */
+const SAFETY_CHECK_MS = 5000;
 type AuthUser = NonNullable<ReturnType<typeof useAuth>["user"]>;
 
 const vibrate = (p: number | number[]) => {
@@ -76,7 +78,7 @@ export function PlayerScreen({ gameId }: { gameId: string }) {
     setMeLoaded(true);
     if (m) setAvatar(m.avatar);
     setMine(preview.mine ?? null);
-    if (preview.podiumWaited) setPodiumAt(1);
+    if (preview.podiumWaited) setPodiumWaited(true);
   }, [preview]);
   useEffect(() => {
     if (uid) setAvatar(hashAvatar(uid));
@@ -109,13 +111,42 @@ export function PlayerScreen({ gameId }: { gameId: string }) {
     );
   }, [gameId, uid, preview]);
 
-  useEffect(() => {
-    if (!uid || !me || preview) return;
-    return onSnapshot(playersCol(gameId), (s) => setPlayers(s.docs.map((d) => d.data() as LivePlayer)));
-  }, [gameId, uid, !!me]); // eslint-disable-line react-hooks/exhaustive-deps
-
   const status = game?.status;
   const cur = game?.current ?? -1;
+
+  // the other players are only watched in the lobby (to count them). During the game the
+  // host's ranking list in the game document is used: far less data on every phone.
+  useEffect(() => {
+    if (!uid || !me || preview || status !== "lobby") return;
+    return onSnapshot(playersCol(gameId), (s) => setPlayers(s.docs.map((d) => d.data() as LivePlayer)));
+  }, [gameId, uid, !!me, status]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const statusRef = useRef(status);
+  statusRef.current = status;
+  // safety net: if this phone missed a live update (weak Wi-Fi), it catches up within a few seconds
+  useEffect(() => {
+    if (!uid || preview) return;
+    const t = setInterval(() => {
+      if (document.visibilityState !== "visible") return;
+      getDocFromServer(gameRef(gameId))
+        .then((s) => {
+          const g = readGame(s);
+          if (!g) return;
+          setGame((prev) => (!prev || prev.status !== g.status || prev.current !== g.current || (!prev.reveal && !!g.reveal) || (!prev.board && !!g.board) ? g : prev));
+        })
+        .catch(() => {});
+      // my own score only changes when an answer is revealed
+      if (!["reveal", "leaderboard", "podium", "ended"].includes(statusRef.current ?? "")) return;
+      getDocFromServer(playerRef(gameId, uid))
+        .then((s) => {
+          if (!s.exists()) return;
+          const p = s.data() as LivePlayer;
+          setMe((prev) => (!prev || prev.answered !== p.answered || prev.score !== p.score || prev.rank !== p.rank ? p : prev));
+        })
+        .catch(() => {});
+    }, SAFETY_CHECK_MS);
+    return () => clearInterval(t);
+  }, [gameId, uid, preview]);
 
   // came back after a refresh during a question: was it already answered?
   useEffect(() => {
@@ -129,26 +160,26 @@ export function PlayerScreen({ gameId }: { gameId: string }) {
       .catch(() => {});
   }, [gameId, uid, status, cur]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // local question clock
+  // local question clock: the small timer bar counts down by itself; one timeout marks the end
+  const qTime = game?.q?.time ?? 20;
   const [t0, setT0] = useState<number | null>(null);
-  const [now, setNow] = useState(() => Date.now());
+  const [timeUp, setTimeUp] = useState(false);
   useEffect(() => {
-    if (status === "question") {
-      setT0(Date.now());
-      setNow(Date.now());
-      setSendError("");
-    } else setT0(null);
-  }, [status, cur]);
-  useEffect(() => {
-    if (status !== "question" && status !== "podium") return;
-    const t = setInterval(() => setNow(Date.now()), 100);
-    return () => clearInterval(t);
-  }, [status]);
+    setTimeUp(false);
+    if (status !== "question") return setT0(null);
+    const start = Date.now();
+    setT0(start);
+    setSendError("");
+    const t = setTimeout(() => setTimeUp(true), qTime * 1000);
+    return () => clearTimeout(t);
+  }, [status, cur, qTime]);
 
-  // podium suspense clock
-  const [podiumAt, setPodiumAt] = useState<number | null>(null);
+  // podium suspense: wait for the big screen before showing the final place
+  const [podiumWaited, setPodiumWaited] = useState(false);
   useEffect(() => {
-    if (status === "podium" && !preview) setPodiumAt((p) => p ?? Date.now());
+    if (status !== "podium" || preview) return;
+    const t = setTimeout(() => setPodiumWaited(true), PODIUM_SUSPENSE_MS);
+    return () => clearTimeout(t);
   }, [status, preview]);
 
   // a little buzz for the result
@@ -158,12 +189,10 @@ export function PlayerScreen({ gameId }: { gameId: string }) {
     else vibrate(160);
   }, [status, cur]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const qTime = game?.q?.time ?? 20;
-  const remaining = t0 ? Math.max(0, qTime - (now - t0) / 1000) : qTime;
   const answeredNow = mine?.q === cur;
 
   const answer = async (a: MyAnswer) => {
-    if (!game || preview || status !== "question" || answeredNow || remaining <= 0) return;
+    if (!game || preview || status !== "question" || answeredNow || timeUp) return;
     const ms = t0 ? Date.now() - t0 : null;
     setMine({ q: cur, ...a, ms });
     vibrate(30);
@@ -191,8 +220,10 @@ export function PlayerScreen({ gameId }: { gameId: string }) {
     }
   };
 
-  const order = useMemo(() => ranked(players), [players]);
-  const ahead = me?.rank && me.rank > 1 ? players.find((p) => p.rank === me.rank! - 1) : undefined;
+  // everyone in rank order: the host's list, or (lobby / preview) the players themselves
+  const order = useMemo(() => game?.board ?? ranked(players).map((p) => ({ uid: p.uid, name: p.name, avatar: p.avatar, score: p.score ?? 0 })), [game?.board, players]);
+  const ahead = me?.rank && me.rank > 1 ? order[me.rank - 2] : undefined;
+  const playerCount = Math.max(order.length, players.length);
 
   /* ---------------- render ---------------- */
 
@@ -304,7 +335,7 @@ export function PlayerScreen({ gameId }: { gameId: string }) {
         <p className="text-lg text-white/80">Look at the big screen — the game starts soon.</p>
         <div className="flex items-center gap-2 text-white/70">
           {[0, 1, 2].map((i) => (
-            <motion.span key={i} className="h-2.5 w-2.5 rounded-full bg-[#f7861e]" animate={{ y: [0, -8, 0] }} transition={{ duration: 0.8, repeat: Infinity, delay: i * 0.15 }} />
+            <span key={i} className="arena-hop h-2.5 w-2.5 rounded-full bg-[#f7861e]" style={{ animationDelay: `${i * 0.15}s` }} />
           ))}
           <span className="ml-1 text-sm">{players.length} in the arena</span>
         </div>
@@ -325,13 +356,9 @@ export function PlayerScreen({ gameId }: { gameId: string }) {
           <span className="text-3xl text-white/50"> / {game.total}</span>
         </motion.p>
         <p className="rounded-full bg-white/10 px-4 py-1.5 font-semibold">{game.intro.topic}</p>
-        {game.intro.kind && game.intro.kind !== "choice" && (
-          <motion.p initial={{ y: 10, opacity: 0 }} animate={{ y: 0, opacity: 1 }} transition={{ delay: 0.25 }} className="rounded-2xl bg-white px-5 py-2 text-xl font-black text-[#0d1338]">
-            {KIND_LABEL[game.intro.kind]}
-          </motion.p>
-        )}
+        <KindHint kind={game.intro.kind} tf={game.intro.tf} />
         {game.intro.double && (
-          <motion.div animate={{ scale: [1, 1.08, 1] }} transition={{ duration: 0.8, repeat: Infinity }} className="inline-flex items-center gap-2 rounded-2xl bg-gradient-to-r from-yellow-300 to-amber-500 px-5 py-2 text-2xl font-black text-[#0d1338]">
+          <motion.div className="arena-pulse inline-flex items-center gap-2 rounded-2xl bg-gradient-to-r from-yellow-300 to-amber-500 px-5 py-2 text-2xl font-black text-[#0d1338]">
             <Zap className="h-6 w-6 fill-current" /> Double points!
           </motion.div>
         )}
@@ -350,12 +377,10 @@ export function PlayerScreen({ gameId }: { gameId: string }) {
           {/* the rings grow only inside this box, so they never run over the text below */}
           <div className="pointer-events-none relative flex h-56 w-56 items-center justify-center">
             {[0, 1, 2].map((i) => (
-              <motion.span
+              <span
                 key={i}
                 className="absolute left-1/2 top-1/2 -ml-16 -mt-16 h-32 w-32 rounded-full"
-                style={{ border: `3px solid ${st.hex}` }}
-                animate={{ scale: [1, 1.7], opacity: [0.7, 0] }}
-                transition={{ duration: 1.8, repeat: Infinity, delay: i * 0.6 }}
+                style={{ border: `3px solid ${st.hex}`, animation: `arena-ring 1.8s ease-out ${i * 0.6}s infinite`, opacity: 0 }}
               />
             ))}
             <motion.div initial={{ scale: 0 }} animate={{ scale: 1 }} transition={{ type: "spring", stiffness: 380, damping: 14 }} className={`relative flex h-32 w-32 items-center justify-center rounded-full bg-gradient-to-br ${st.grad} shadow-2xl`}>
@@ -373,7 +398,7 @@ export function PlayerScreen({ gameId }: { gameId: string }) {
         </Center>,
       );
     }
-    if (remaining <= 0) {
+    if (timeUp) {
       return shell(
         <Center>
           <motion.div initial={{ rotate: -20, scale: 0 }} animate={{ rotate: 0, scale: 1 }}>
@@ -385,17 +410,13 @@ export function PlayerScreen({ gameId }: { gameId: string }) {
         "neutral",
       );
     }
-    const urgent = remaining <= 5;
     return shell(
       <div className="mx-auto flex w-full max-w-3xl flex-1 flex-col gap-3">
         <div className="flex items-center gap-3">
           <span className="text-xs font-bold uppercase tracking-wider text-white/70">
             {cur + 1}/{game.total}
           </span>
-          <div className="h-3 flex-1 overflow-hidden rounded-full bg-white/15">
-            <div className={`h-full rounded-full ${urgent ? "bg-rose-500" : "bg-[#f7861e]"}`} style={{ width: `${(remaining / qTime) * 100}%`, transition: "width 0.1s linear" }} />
-          </div>
-          <span className={`w-8 text-right font-headline text-2xl font-black tabular-nums ${urgent ? "text-rose-300" : ""}`}>{Math.ceil(remaining)}</span>
+          <QuestionTimer endsAt={t0 ? t0 + qTime * 1000 : null} total={qTime} />
         </div>
         <div className="flex flex-wrap items-center justify-center gap-2">
           <KindBadge q={q} />
@@ -418,7 +439,7 @@ export function PlayerScreen({ gameId }: { gameId: string }) {
     const tone = right ? "win" : none ? "neutral" : "lose";
     return shell(
       <Center>
-        {right && <Confetti count={45} spread={500} height={520} />}
+        {right && <Confetti count={24} spread={500} height={520} />}
         <motion.div
           initial={{ scale: 0, rotate: right ? -30 : 0 }}
           animate={right ? { scale: [0, 1.25, 1], rotate: 0 } : { scale: 1, x: none ? 0 : [0, -12, 12, -8, 8, 0] }}
@@ -444,7 +465,7 @@ export function PlayerScreen({ gameId }: { gameId: string }) {
             The answer was <b>&ldquo;{rightAnswerText(game.q, game.reveal)}&rdquo;</b>
           </p>
         )}
-        <RankLine me={me} ahead={ahead} total={players.length} />
+        <RankLine me={me} ahead={ahead} total={playerCount} />
       </Center>,
       tone,
     );
@@ -470,7 +491,7 @@ export function PlayerScreen({ gameId }: { gameId: string }) {
             <div key={p.uid} className={`flex items-center gap-2 rounded-xl px-3 py-2 ${p.uid === uid ? "bg-[#f7861e]/30 ring-1 ring-[#f7861e]" : "bg-white/10"}`}>
               <span className="w-6 font-black">{i + 1}</span>
               <Avatar id={p.avatar} size={30} bob={false} />
-              <span className="flex-1 truncate text-left font-semibold">{p.name}</span>
+              <span className="min-w-0 flex-1 truncate text-left font-semibold">{shortName(p.name, 26)}</span>
               <span className="font-mono font-bold">{(p.score ?? 0).toLocaleString()}</span>
             </div>
           ))}
@@ -499,10 +520,10 @@ export function PlayerScreen({ gameId }: { gameId: string }) {
   }
 
   /* ----- podium (wait for the big screen) ----- */
-  if (status === "podium" && podiumAt && now - podiumAt < PODIUM_SUSPENSE_MS) {
+  if (status === "podium" && !podiumWaited) {
     return shell(
       <Center>
-        <motion.div animate={{ rotate: [-6, 6, -6] }} transition={{ duration: 0.35, repeat: Infinity }}>
+        <motion.div style={{ animation: "arena-wiggle 0.35s ease-in-out infinite" }}>
           <Trophy className="h-24 w-24 text-amber-300" />
         </motion.div>
         <h2 className="font-headline text-4xl font-black">Eyes on the big screen!</h2>
@@ -518,10 +539,10 @@ export function PlayerScreen({ gameId }: { gameId: string }) {
     const avgMs = me.correct ? (me.totalMs ?? 0) / me.correct : 0;
     return shell(
       <Center>
-        {top3 && <Confetti count={90} spread={700} height={700} />}
+        {top3 && <Confetti count={40} spread={700} height={700} />}
         {top3 ? <Medal place={place} /> : <Avatar id={me.avatar} size={120} mood="happy" />}
         <h2 className="font-headline text-5xl font-black">{top3 ? `${ordinal(place)} place!` : `You finished ${ordinal(place)}`}</h2>
-        <p className="text-white/70">{top3 ? (place === 1 ? "Champion of the arena 👑" : "On the podium — amazing!") : `out of ${players.length} players. Great effort!`}</p>
+        <p className="text-white/70">{top3 ? (place === 1 ? "Champion of the arena 👑" : "On the podium — amazing!") : `out of ${playerCount} players. Great effort!`}</p>
         <div className="grid w-full max-w-md grid-cols-2 gap-2 sm:grid-cols-4">
           <Stat label="Score" value={<CountUp to={me.score ?? 0} duration={1.4} />} />
           <Stat label="Correct" value={`${me.correct ?? 0}/${game.total}`} />
@@ -542,6 +563,24 @@ export function PlayerScreen({ gameId }: { gameId: string }) {
 }
 
 /* =================================================================== pieces */
+
+/** the question's time bar + seconds: only this small piece redraws while time runs */
+function QuestionTimer({ endsAt, total }: { endsAt: number | null; total: number }) {
+  const remaining = useSecondsLeft(endsAt, total);
+  const secs = Math.ceil(remaining);
+  const urgent = remaining <= 5;
+  return (
+    <>
+      <div className="h-3 flex-1 overflow-hidden rounded-full bg-white/15">
+        <div
+          className={`h-full w-full origin-left rounded-full ${urgent ? "bg-rose-500" : "bg-[#f7861e]"}`}
+          style={{ transform: `scaleX(${Math.max(0, secs / total)})`, transition: "transform 0.3s ease-out, background-color 0.3s" }}
+        />
+      </div>
+      <span className={`w-8 text-right font-headline text-2xl font-black tabular-nums ${urgent ? "text-rose-300" : ""}`}>{secs}</span>
+    </>
+  );
+}
 
 function Center({ children }: { children: React.ReactNode }) {
   return <div className="relative mx-auto flex w-full max-w-xl flex-1 flex-col items-center justify-center gap-4 text-center">{children}</div>;
@@ -564,7 +603,7 @@ function Stat({ label, value }: { label: string; value: React.ReactNode }) {
   );
 }
 
-function RankLine({ me, ahead, total }: { me: LivePlayer; ahead?: LivePlayer; total: number }) {
+function RankLine({ me, ahead, total }: { me: LivePlayer; ahead?: { name: string; score: number }; total: number }) {
   if (!me.rank) return null;
   return (
     <motion.div initial={{ y: 20, opacity: 0 }} animate={{ y: 0, opacity: 1 }} transition={{ delay: 0.5 }} className="mt-2 rounded-2xl bg-black/20 px-5 py-3 ring-1 ring-white/10">

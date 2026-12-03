@@ -69,7 +69,7 @@ export async function startIntro(gameId: string, set: LiveSet, index: number) {
   await updateDoc(gameRef(gameId), {
     status: "intro",
     current: index,
-    intro: { n: index + 1, topic: q.topic, double: !!q.double, kind: kindOf(q) },
+    intro: { n: index + 1, topic: q.topic, double: !!q.double, kind: kindOf(q), tf: kindOf(q) === "choice" && "options" in q && q.options.join() === "True,False" },
     q: null,
     reveal: null,
     startedAt: null,
@@ -95,7 +95,8 @@ export async function revealQuestion(game: LiveGame, set: LiveSet) {
   const index = game.current;
   const q = set.questions[index];
   // read from the server (not a cache) so late answers and late joiners are included
-  const [aSnap, pSnap] = await Promise.all([getDocs(answersCol(game.id)), getDocs(playersCol(game.id))]);
+  // only this question's answers (not every answer of the game so far)
+  const [aSnap, pSnap] = await Promise.all([getDocs(query(answersCol(game.id), where("q", "==", index))), getDocs(playersCol(game.id))]);
   const answers = aSnap.docs.map((d) => d.data() as LiveAnswer);
   await runTransaction(db, async (tx) => {
     const fresh = await tx.get(gameRef(game.id));
@@ -109,7 +110,12 @@ export async function revealQuestion(game: LiveGame, set: LiveSet) {
     const pub = (g.q as PublicQuestion | undefined) ?? game.q;
     const { updates, reveal } = scoreQuestion(q, index, startedAt, players, answers, pub);
     for (const [uid, u] of Object.entries(updates)) tx.update(playerRef(game.id, uid), u);
-    tx.update(gameRef(game.id), { status: "reveal", reveal });
+    // the ranking every player needs, in the game document itself
+    const board = players
+      .map((p) => ({ uid: p.uid, name: p.name, avatar: p.avatar, score: updates[p.uid]?.score ?? p.score ?? 0, rank: updates[p.uid]?.rank ?? 999 }))
+      .sort((a, b) => a.rank - b.rank)
+      .map(({ uid, name, avatar, score }) => ({ uid, name, avatar, score }));
+    tx.update(gameRef(game.id), { status: "reveal", reveal, board });
   });
 }
 

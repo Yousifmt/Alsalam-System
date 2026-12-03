@@ -771,3 +771,121 @@ export function answerIcon(q: PublicQuestion, a: MyAnswer) {
   const Icon = KIND_UI[q.kind].icon;
   return { grad: "from-[#f7861e] to-amber-400", hex: "#f7861e", icon: Icon, ring: "ring-amber-300" };
 }
+
+/* ================================================================== GET-READY HINT */
+
+const HINT_TEXT: Partial<Record<LiveKind | "tf", string>> = {
+  choice: "Tap the right answer",
+  tf: "True or false? Tap one",
+  blank: "Tap the word that fills the gap",
+  odd: "Tap the one that doesn't belong",
+  multi: "Tap two, then Submit",
+  order: "Tap them in order, then Submit",
+  match: "Tap a term, then its meaning",
+  sort: "Put each one in its group",
+};
+const TILE = ["bg-orange-500", "bg-sky-500", "bg-emerald-500", "bg-violet-500"];
+
+/** a tiny looping demo of how to answer the next question (CSS only — very light) */
+export function KindHint({ kind, tf = false, big = false }: { kind?: LiveKind; tf?: boolean; big?: boolean }) {
+  const k = tf ? "tf" : kind ?? "choice";
+  const text = HINT_TEXT[k];
+  if (!text) return null;
+  const anim = (name: string, delay = 0) => ({ animationName: name, animationDelay: `${delay}s` });
+  const finger = (delay = 0) => (
+    <span className="hint absolute -bottom-3 -right-2 text-xl drop-shadow" style={anim("hint-press", delay)} aria-hidden>
+      👆
+    </span>
+  );
+
+  let demo: React.ReactNode;
+  if (k === "order") {
+    demo = (
+      <div className="w-40 space-y-1.5">
+        {[0, 1, 2].map((i) => (
+          <div key={i} className="flex items-center gap-1.5">
+            <span className="flex h-6 w-6 items-center justify-center rounded-md bg-white/15 text-xs font-black">{i + 1}</span>
+            <span className="h-6 flex-1 rounded-md border border-dashed border-white/25">
+              <span className={`hint block h-full w-full rounded-md ${TILE[i]}`} style={anim("hint-slide", i * 0.35)} />
+            </span>
+          </div>
+        ))}
+      </div>
+    );
+  } else if (k === "match") {
+    demo = (
+      <div className="grid w-44 grid-cols-2 gap-1.5">
+        {[0, 1, 2].map((i) => (
+          <div key={i} className="contents">
+            <span className={`h-6 rounded-md ${TILE[i]}`} />
+            <span className="relative h-6 rounded-md bg-white/15">
+              <span className={`hint absolute inset-0 rounded-md ${TILE[[2, 0, 1][i]]}`} style={anim("hint-fill", [2, 0, 1][i] * 0.35)} />
+            </span>
+          </div>
+        ))}
+      </div>
+    );
+  } else if (k === "sort") {
+    demo = (
+      <div className="grid w-44 grid-cols-2 gap-2">
+        {[0, 1].map((g) => (
+          <div key={g} className={`flex h-16 flex-col items-center justify-end gap-1 rounded-lg p-1 ring-2 ${g ? "ring-[#f7861e]/60" : "ring-sky-400/60"}`}>
+            {[0, 1].map((i) => (
+              <span key={i} className={`hint h-4 w-14 rounded ${g ? "bg-[#f7861e]" : "bg-sky-500"}`} style={anim("hint-drop", g * 0.3 + i * 0.6)} />
+            ))}
+          </div>
+        ))}
+      </div>
+    );
+  } else if (k === "blank") {
+    demo = (
+      <div className="flex flex-col items-center gap-2">
+        <div className="flex items-center gap-1.5">
+          <span className="h-3 w-10 rounded bg-white/40" />
+          <span className="relative h-5 w-12 rounded border-b-2 border-dashed border-[#f7861e]">
+            <span className="hint absolute inset-0 rounded bg-emerald-500" style={anim("hint-fill", 0.3)} />
+          </span>
+          <span className="h-3 w-8 rounded bg-white/40" />
+        </div>
+        <div className="flex gap-1.5">
+          {[0, 1, 2].map((i) => (
+            <span key={i} className={`relative h-5 w-10 rounded ${TILE[i]} ${i === 1 ? "hint" : ""}`} style={i === 1 ? anim("hint-pick") : undefined}>
+              {i === 1 && finger()}
+            </span>
+          ))}
+        </div>
+      </div>
+    );
+  } else {
+    // choice, true/false, odd one out, select two
+    const n = k === "tf" ? 2 : 4;
+    const picks = k === "multi" ? [0, 3] : [k === "odd" ? 3 : 1];
+    demo = (
+      <div className="flex flex-col items-center gap-2">
+        <div className={`grid gap-1.5 ${n === 2 ? "grid-cols-2" : "grid-cols-2"}`}>
+          {Array.from({ length: n }, (_, i) => {
+            const at = picks.indexOf(i);
+            const color = k === "tf" ? (i === 0 ? "bg-emerald-500" : "bg-rose-500") : k === "odd" && i === 3 ? "bg-slate-400" : TILE[i];
+            return (
+              <span key={i} className={`relative h-7 w-14 rounded-md ${color} ${at >= 0 ? "hint" : ""}`} style={at >= 0 ? anim("hint-pick", at * 0.6) : undefined}>
+                {at >= 0 && finger(at * 0.6)}
+              </span>
+            );
+          })}
+        </div>
+        {k === "multi" && (
+          <span className="hint rounded-md bg-amber-400 px-3 py-0.5 text-[10px] font-black text-[#0d1338]" style={anim("hint-fill", 1.1)}>
+            Submit
+          </span>
+        )}
+      </div>
+    );
+  }
+
+  return (
+    <div className={`flex flex-col items-center gap-2 ${big ? "scale-125" : ""}`}>
+      <div className="flex h-24 items-center justify-center rounded-2xl bg-white/10 px-5 ring-1 ring-white/15">{demo}</div>
+      <p className="text-sm font-bold text-white/85">{text}</p>
+    </div>
+  );
+}

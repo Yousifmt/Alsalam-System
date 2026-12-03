@@ -1,7 +1,10 @@
 import { kindOf, type LiveAnswer, type LivePlayer, type LiveQuestion, type LiveReveal, type PublicQuestion } from "./types";
 
-/** answers that reach the server this long after the time is up still count (network delay) */
-export const GRACE_MS = 1500;
+/**
+ * Answers that reach the server this long after the time is up still count, so a student on
+ * slow Wi-Fi who taps in the last second isn't lost (the Firestore rules allow 3 s).
+ */
+export const GRACE_MS = 2500;
 
 /** 500–1000 points for a right answer: the faster, the more (double on a "double points" question) */
 export function pointsFor(ms: number, limitS: number, double = false) {

@@ -136,12 +136,17 @@ export interface LiveGame {
   current: number;
   total: number;
   /** "Question 3 of 10" splash */
-  intro: { n: number; topic: string; double: boolean; kind?: LiveKind } | null;
+  intro: { n: number; topic: string; double: boolean; kind?: LiveKind; tf?: boolean } | null;
   q: PublicQuestion | null;
   startedAt: Timestamp | null;
   reveal: LiveReveal | null;
   createdAt: Timestamp | null;
   endedAt?: Timestamp | null;
+  /**
+   * Every player in rank order, written by the host with each reveal. Players read this
+   * instead of listening to the whole players collection (much less data per device).
+   */
+  board?: { uid: string; name: string; avatar: number; score: number }[];
   /** ended by the admin before the podium */
   closedEarly?: boolean;
   playerCount?: number;

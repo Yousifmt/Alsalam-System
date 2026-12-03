@@ -41,6 +41,35 @@ function ac(): AudioContext | null {
 /** call from a click so later sounds are allowed */
 export const unlockAudio = () => void ac();
 
+/**
+ * Everything goes through one limiter: when many sounds play at once (drumroll + fanfare +
+ * music) they are squeezed instead of clipping, which is what made the sound crackle and drop.
+ */
+let master: DynamicsCompressorNode | null = null;
+function out(c: AudioContext): AudioNode {
+  if (!master) {
+    master = c.createDynamicsCompressor();
+    master.threshold.value = -14;
+    master.knee.value = 10;
+    master.ratio.value = 12;
+    master.attack.value = 0.003;
+    master.release.value = 0.25;
+    master.connect(c.destination);
+  }
+  return master;
+}
+
+/** one second of white noise, made once and reused by every noise sound */
+let noiseBuf: AudioBuffer | null = null;
+function noiseBuffer(c: AudioContext) {
+  if (!noiseBuf) {
+    noiseBuf = c.createBuffer(1, c.sampleRate, c.sampleRate);
+    const d = noiseBuf.getChannelData(0);
+    for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+  }
+  return noiseBuf;
+}
+
 function tone(freq: number, dur: number, opts: { type?: OscillatorType; gain?: number; at?: number; to?: number } = {}) {
   const c = ac();
   if (!c) return;
@@ -53,7 +82,7 @@ function tone(freq: number, dur: number, opts: { type?: OscillatorType; gain?: n
   g.gain.setValueAtTime(0.0001, t);
   g.gain.exponentialRampToValueAtTime(opts.gain ?? 0.18, t + 0.012);
   g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
-  o.connect(g).connect(c.destination);
+  o.connect(g).connect(out(c));
   o.start(t);
   o.stop(t + dur + 0.05);
 }
@@ -62,12 +91,8 @@ function noise(dur: number, opts: { gain?: number; at?: number; freq?: number; q
   const c = ac();
   if (!c) return;
   const t = c.currentTime + (opts.at ?? 0);
-  const len = Math.max(1, Math.floor(c.sampleRate * dur));
-  const buf = c.createBuffer(1, len, c.sampleRate);
-  const data = buf.getChannelData(0);
-  for (let i = 0; i < len; i++) data[i] = Math.random() * 2 - 1;
   const src = c.createBufferSource();
-  src.buffer = buf;
+  src.buffer = noiseBuffer(c);
   const f = c.createBiquadFilter();
   f.type = "bandpass";
   f.frequency.value = opts.freq ?? 1200;
@@ -75,9 +100,9 @@ function noise(dur: number, opts: { gain?: number; at?: number; freq?: number; q
   const g = c.createGain();
   g.gain.setValueAtTime(opts.gain ?? 0.15, t);
   g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
-  src.connect(f).connect(g).connect(c.destination);
-  src.start(t);
-  src.stop(t + dur + 0.02);
+  src.connect(f).connect(g).connect(out(c));
+  src.start(t, Math.random() * 0.5);
+  src.stop(t + Math.min(dur, 0.5) + 0.02);
 }
 
 /* ================================================================ background music
@@ -118,7 +143,6 @@ let timer: number | null = null;
 let step = 0;
 let nextAt = 0;
 let bus: GainNode | null = null;
-let hiss: AudioBuffer | null = null;
 
 function note(c: AudioContext, freq: number, t: number, dur: number, type: OscillatorType, gain: number, cutoff?: number) {
   if (!bus) return;
@@ -155,13 +179,8 @@ function kick(c: AudioContext, t: number, gain: number) {
 
 function hat(c: AudioContext, t: number, gain: number, dur = 0.04, freq = 7000) {
   if (!bus) return;
-  if (!hiss) {
-    hiss = c.createBuffer(1, Math.floor(c.sampleRate * 0.2), c.sampleRate);
-    const d = hiss.getChannelData(0);
-    for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
-  }
   const src = c.createBufferSource();
-  src.buffer = hiss;
+  src.buffer = noiseBuffer(c);
   const f = c.createBiquadFilter();
   f.type = freq > 3000 ? "highpass" : "bandpass";
   f.frequency.value = freq;
@@ -214,7 +233,7 @@ export const music = {
     if (!bus) {
       bus = c.createGain();
       bus.gain.value = 0.4;
-      bus.connect(c.destination);
+      bus.connect(out(c));
     }
     if (track !== next) step = 0;
     track = next;

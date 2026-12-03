@@ -10,7 +10,7 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { motion } from "framer-motion";
-import { limit, onSnapshot, orderBy, query, where, type Timestamp } from "firebase/firestore";
+import { getDocsFromServer, limit, onSnapshot, orderBy, query, where, type DocumentData, type DocumentSnapshot, type Timestamp } from "firebase/firestore";
 import { ArrowRight, ChevronDown, History, Loader2, Play, Power, Radio, Timer, Trash2, Trophy, Users } from "lucide-react";
 
 import { useAuth } from "@/context/auth-context";
@@ -397,17 +397,27 @@ export function LiveGameBanner({ demo }: { demo?: LiveGame[] } = {}) {
   useEffect(() => {
     if (!user || demo) return;
     const targets = classId ? [classId, "all"] : ["all"];
-    return onSnapshot(
-      query(gamesCol(), where("classId", "in", targets)),
-      (s) =>
-        setGames(
-          s.docs
-            .map((d) => readGame(d))
-            .filter((g): g is LiveGame => !!g && g.open && g.status !== "ended")
-            .sort((a, b) => (b.createdAt?.toMillis?.() ?? 0) - (a.createdAt?.toMillis?.() ?? 0)),
-        ),
-      (e) => console.error(e),
-    );
+    // only OPEN games (usually none or one), then this student's batch — tiny reads
+    const q = query(gamesCol(), where("open", "==", true));
+    const show = (docs: DocumentSnapshot<DocumentData>[]) =>
+      setGames(
+        docs
+          .map((d) => readGame(d))
+          .filter((g): g is LiveGame => !!g && g.open && g.status !== "ended" && targets.includes(g.classId))
+          .sort((a, b) => (b.createdAt?.toMillis?.() ?? 0) - (a.createdAt?.toMillis?.() ?? 0)),
+      );
+    const stop = onSnapshot(q, (s) => show(s.docs), (e) => console.error(e));
+    // safety net: if the live update is missed (weak Wi-Fi), the LIVE card still appears within seconds
+    const t = setInterval(() => {
+      if (document.visibilityState !== "visible") return;
+      getDocsFromServer(q)
+        .then((s) => show(s.docs))
+        .catch(() => {});
+    }, 8000);
+    return () => {
+      stop();
+      clearInterval(t);
+    };
   }, [user, classId, demo]);
 
   if (!games.length) return null;
@@ -420,7 +430,7 @@ export function LiveGameBanner({ demo }: { demo?: LiveGame[] } = {}) {
           animate={{ opacity: 1, y: 0, scale: 1 }}
           className="relative overflow-hidden rounded-3xl bg-gradient-to-r from-[#141c4f] via-[#1d2766] to-[#0d1338] p-5 text-white shadow-2xl ring-2 ring-[#f7861e]/60"
         >
-          <motion.div aria-hidden className="pointer-events-none absolute -right-10 -top-16 h-56 w-56 rounded-full bg-[#f7861e]/35 blur-3xl" animate={{ scale: [1, 1.2, 1] }} transition={{ duration: 3, repeat: Infinity }} />
+          <div aria-hidden className="pointer-events-none absolute -right-10 -top-16 h-56 w-56 rounded-full" style={{ background: "radial-gradient(closest-side, rgba(247,134,30,0.4), transparent)" }} />
           <div className="relative flex flex-wrap items-center gap-4">
             <div className="hidden -space-x-3 sm:flex">
               {[2, 17, 7].map((a) => (
@@ -442,8 +452,7 @@ export function LiveGameBanner({ demo }: { demo?: LiveGame[] } = {}) {
               <motion.span
                 whileHover={{ scale: 1.05 }}
                 whileTap={{ scale: 0.96 }}
-                animate={{ boxShadow: ["0 0 0 0 rgba(247,134,30,0.6)", "0 0 0 14px rgba(247,134,30,0)"] }}
-                transition={{ boxShadow: { duration: 1.4, repeat: Infinity } }}
+                style={{ animation: "arena-callout 1.4s ease-out infinite" }}
                 className="inline-flex items-center gap-2 rounded-2xl bg-gradient-to-r from-[#f7861e] to-amber-400 px-7 py-3 text-xl font-black text-[#0d1338]"
               >
                 JOIN <ArrowRight className="h-5 w-5" />

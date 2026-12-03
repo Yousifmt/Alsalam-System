@@ -17,7 +17,7 @@ import { useAuth } from "@/context/auth-context";
 import { useToast } from "@/hooks/use-toast";
 import { getLiveSet } from "@/lib/live/sets";
 import { ranked } from "@/lib/live/scoring";
-import { KIND_LABEL, type LiveAnswer, type LiveGame, type LivePlayer } from "@/lib/live/types";
+import type { LiveAnswer, LiveGame, LivePlayer } from "@/lib/live/types";
 import {
   answersCol,
   deleteLiveGame,
@@ -32,8 +32,8 @@ import {
   startIntro,
 } from "@/services/live-service";
 import { Avatar } from "@/components/live/avatar";
-import { ArenaBackground, ArenaLogo, Confetti, CountUp, LivePill, TimerRing } from "@/components/live/arena-ui";
-import { Exhibit, HostAnswerArea, HostRevealCenter, KindBadge, QuestionText } from "@/components/live/kinds";
+import { ArenaBackground, ArenaLogo, Confetti, CountUp, LivePill, TimerRing, shortName } from "@/components/live/arena-ui";
+import { Exhibit, HostAnswerArea, HostRevealCenter, KindBadge, KindHint, QuestionText } from "@/components/live/kinds";
 import { isMusicOn, isMuted, music, setMusicOn, setMuted, sfx, unlockAudio } from "@/components/live/sfx";
 import { LivePreviewContext } from "@/components/live/preview";
 
@@ -166,34 +166,14 @@ export function HostScreen({ gameId }: { gameId: string }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [status, cur, set]);
 
-  // the question clock (local, so no device clock matters)
+  // the question clock (local, so no device clock matters). Nothing here redraws the screen
+  // every tick: the ring counts down by itself, and timeouts play the ticks and close the question.
   const [qT0, setQT0] = useState<number | null>(null);
-  const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
-    if (status === "question") {
-      setQT0(Date.now());
-      setNow(Date.now());
-    } else setQT0(null);
+    setQT0(status === "question" ? Date.now() : null);
   }, [status, cur]);
-  useEffect(() => {
-    if (status !== "question") return;
-    const t = setInterval(() => setNow(Date.now()), 100);
-    return () => clearInterval(t);
-  }, [status]);
   const qTime = game?.q?.time ?? 20;
-  const elapsed = qT0 ? (now - qT0) / 1000 : 0;
-  const remaining = preview?.remaining ?? Math.max(0, qTime - elapsed);
-
-  // tick… tick… for the last 5 seconds
-  const lastTick = useRef(-1);
-  useEffect(() => {
-    if (status !== "question") return;
-    const s = Math.ceil(remaining);
-    if (s <= 5 && s > 0 && s !== lastTick.current) {
-      lastTick.current = s;
-      sfx.tick(s <= 3);
-    }
-  }, [remaining, status]);
+  const endsAt = qT0 ? qT0 + qTime * 1000 : null;
 
   // close the question: time is up, or everyone answered
   const revealedFor = useRef(-1);
@@ -208,20 +188,37 @@ export function HostScreen({ gameId }: { gameId: string }) {
       toast({ variant: "destructive", title: "Could not mark the answers", description: String((e as Error)?.message ?? e) });
     }
   }, [game, set, toast, preview]);
+  const revealRef = useRef(doReveal);
+  revealRef.current = doReveal;
+
+  // tick… tick… for the last 5 seconds, then the gong and the answer
+  useEffect(() => {
+    if (status !== "question" || !endsAt || preview) return;
+    const now = Date.now();
+    const ts: ReturnType<typeof setTimeout>[] = [];
+    for (let s = 5; s >= 1; s--) {
+      const at = endsAt - s * 1000 - now;
+      if (at > 0) ts.push(setTimeout(() => sfx.tick(s <= 3), at));
+    }
+    ts.push(
+      setTimeout(
+        () => {
+          if (revealedFor.current !== cur) sfx.gong();
+          void revealRef.current();
+        },
+        // 2 s after the time is up: answers from phones on slow Wi-Fi still arrive in time
+        Math.max(0, endsAt + 2000 - now),
+      ),
+    );
+    return () => ts.forEach(clearTimeout);
+  }, [status, endsAt, cur, preview]);
 
   const allIn = players.length > 0 && answers.length >= players.length;
   useEffect(() => {
-    if (status !== "question" || !qT0) return;
-    if (elapsed >= qTime + 0.8) {
-      if (revealedFor.current !== cur) sfx.gong();
-      void doReveal();
-    }
-  }, [status, qT0, elapsed, qTime, doReveal, cur]);
-  useEffect(() => {
     if (status !== "question" || !allIn) return;
-    const t = setTimeout(() => void doReveal(), 700);
+    const t = setTimeout(() => void revealRef.current(), 700);
     return () => clearTimeout(t);
-  }, [status, allIn, doReveal]);
+  }, [status, allIn]);
 
   const primary = useCallback(() => {
     if (!game || !set || busy) return;
@@ -367,7 +364,7 @@ export function HostScreen({ gameId }: { gameId: string }) {
                   <h1 className="mt-3 font-headline text-3xl font-black sm:text-4xl">{game.title}</h1>
                   <p className="mt-1 text-white/70">{game.lesson}</p>
                 </div>
-                <div className="rounded-3xl border border-white/15 bg-white/10 p-5 backdrop-blur">
+                <div className="rounded-3xl border border-white/15 bg-white/10 p-5">
                   <p className="text-xs font-bold uppercase tracking-[0.2em] text-[#f7861e]">How to join</p>
                   <ol className="mt-3 space-y-2 text-lg font-semibold">
                     <li>
@@ -395,7 +392,7 @@ export function HostScreen({ gameId }: { gameId: string }) {
                 </div>
               </div>
 
-              <div className="relative flex min-h-[20rem] flex-col rounded-3xl border border-white/10 bg-white/[0.04] p-5 backdrop-blur">
+              <div className="relative flex min-h-[20rem] flex-col rounded-3xl border border-white/10 bg-white/[0.04] p-5">
                 <div className="mb-4 flex items-end justify-between">
                   <p className="font-headline text-xl font-black">Players in the arena</p>
                   <motion.span key={players.length} initial={{ scale: 1.6, color: "#f7861e" }} animate={{ scale: 1, color: "#ffffff" }} className="font-headline text-5xl font-black tabular-nums">
@@ -406,7 +403,7 @@ export function HostScreen({ gameId }: { gameId: string }) {
                   <div className="flex flex-1 flex-col items-center justify-center gap-3 text-white/60">
                     <div className="flex gap-2">
                       {[0, 1, 2].map((i) => (
-                        <motion.span key={i} className="h-3 w-3 rounded-full bg-[#f7861e]" animate={{ y: [0, -10, 0] }} transition={{ duration: 0.8, repeat: Infinity, delay: i * 0.15 }} />
+                        <span key={i} className="arena-hop h-3 w-3 rounded-full bg-[#f7861e]" style={{ animationDelay: `${i * 0.15}s` }} />
                       ))}
                     </div>
                     Waiting for players…
@@ -416,17 +413,17 @@ export function HostScreen({ gameId }: { gameId: string }) {
                     <AnimatePresence>
                       {[...players]
                         .sort((a, b) => (a.joinedAt?.toMillis?.() ?? 0) - (b.joinedAt?.toMillis?.() ?? 0))
-                        .map((p) => (
+                        .map((p, idx, all) => (
                           <motion.div
                             key={p.uid}
-                            layout
                             initial={{ scale: 0, rotate: -25, opacity: 0 }}
                             animate={{ scale: 1, rotate: 0, opacity: 1 }}
                             exit={{ scale: 0, opacity: 0 }}
                             transition={{ type: "spring", stiffness: 380, damping: 18 }}
                             className="flex w-20 flex-col items-center"
                           >
-                            <Avatar id={p.avatar} size={60} />
+                            {/* only the newest arrivals bob — 30 moving at once weighed down the projector */}
+                            <Avatar id={p.avatar} size={60} bob={idx >= all.length - 6} />
                             <span className="mt-1 w-full truncate text-center text-xs font-bold">{p.name.split(" ")[0]}</span>
                           </motion.div>
                         ))}
@@ -450,11 +447,9 @@ export function HostScreen({ gameId }: { gameId: string }) {
               <motion.p initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ delay: 0.3 }} className="mt-2 rounded-full bg-white/10 px-4 py-1.5 text-lg font-semibold">
                 {game.intro.topic}
               </motion.p>
-              {game.intro.kind && game.intro.kind !== "choice" && (
-                <motion.div initial={{ y: 12, opacity: 0 }} animate={{ y: 0, opacity: 1 }} transition={{ delay: 0.45 }} className="mt-3 inline-flex items-center gap-2 rounded-2xl bg-white px-5 py-2 text-xl font-black text-[#0d1338]">
-                  {KIND_LABEL[game.intro.kind]}
-                </motion.div>
-              )}
+              <div className="mt-6">
+                <KindHint kind={game.intro.kind} tf={game.intro.tf} big />
+              </div>
               {game.intro.double && (
                 <motion.div
                   initial={{ scale: 0, rotate: -10 }}
@@ -494,7 +489,7 @@ export function HostScreen({ gameId }: { gameId: string }) {
                 {/* left */}
                 <div className="flex justify-center">
                   {status === "question" ? (
-                    <TimerRing remaining={remaining} total={qTime} size={150} />
+                    <TimerRing endsAt={endsAt} remaining={preview?.remaining} total={qTime} size={150} />
                   ) : (
                     game.reveal && (
                       <motion.div initial={{ scale: 0 }} animate={{ scale: 1 }} transition={{ type: "spring" }} className="flex h-[150px] w-[150px] flex-col items-center justify-center rounded-full bg-white/10 ring-4 ring-white/15">
@@ -657,12 +652,12 @@ function Leaderboard({ players }: { players: LivePlayer[] }) {
                 animate={{ opacity: 1, x: 0 }}
                 exit={{ opacity: 0, x: 40 }}
                 transition={{ layout: { type: "spring", stiffness: 260, damping: 26 }, duration: 0.35 }}
-                className="flex items-center gap-3 rounded-2xl border border-white/10 bg-white/10 px-3 py-2.5 shadow-lg backdrop-blur sm:gap-4 sm:px-4"
+                className="flex items-center gap-3 rounded-2xl border border-white/10 bg-white/10 px-3 py-2.5 shadow-lg sm:gap-4 sm:px-4"
               >
                 <span className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br font-headline text-xl font-black ${medal}`}>{rank}</span>
                 <Avatar id={p.avatar} size={44} bob={false} mood={p.lastCorrect ? "happy" : p.lastAnswered ? "sad" : "cool"} />
                 <span className="min-w-0 flex-1">
-                  <span className="block truncate text-lg font-bold">{p.name}</span>
+                  <span className="block truncate text-lg font-bold" title={p.name}>{shortName(p.name, 28)}</span>
                   <span className="flex items-center gap-2 text-xs text-white/60">
                     {(p.streak ?? 0) >= 2 && (
                       <span className="inline-flex items-center gap-0.5 font-bold text-orange-300">
@@ -752,13 +747,10 @@ function Podium({ top, instant, onDone }: { top: LivePlayer[]; instant: boolean;
 
       {step >= 3 && (
         <>
-          <motion.div
-            aria-hidden
-            className="pointer-events-none absolute left-1/2 top-20 h-[30rem] w-[30rem] -translate-x-1/2 rounded-full bg-[conic-gradient(from_0deg,transparent,rgba(251,191,36,0.25),transparent_30%,transparent_50%,rgba(56,189,248,0.2),transparent_80%)] blur-xl"
-            animate={{ rotate: 360 }}
-            transition={{ duration: 10, repeat: Infinity, ease: "linear" }}
-          />
-          {!instant && <Confetti count={140} spread={1300} height={800} />}
+          <div aria-hidden className="pointer-events-none absolute left-1/2 top-20 h-[30rem] w-[30rem] -translate-x-1/2">
+            <div className="arena-spin h-full w-full rounded-full bg-[conic-gradient(from_0deg,transparent,rgba(251,191,36,0.18),transparent_30%,transparent_50%,rgba(56,189,248,0.14),transparent_80%)]" />
+          </div>
+          {!instant && <Confetti count={60} spread={1300} height={800} />}
         </>
       )}
 
@@ -766,13 +758,15 @@ function Podium({ top, instant, onDone }: { top: LivePlayer[]; instant: boolean;
         {places.map(({ place, p, h, at, block, text }) => {
           const shown = step >= at;
           return (
-            <div key={place} className="flex w-1/3 max-w-[13rem] flex-col items-center">
-              <div className="flex min-h-[9.5rem] flex-col items-center justify-end">
+            <div key={place} className="flex w-1/3 min-w-0 max-w-[13rem] flex-col items-center">
+              <div className="flex min-h-[9.5rem] w-full flex-col items-center justify-end">
                 <AnimatePresence>
                   {shown && p && (
-                    <motion.div initial={{ y: -260, opacity: 0 }} animate={{ y: 0, opacity: 1 }} transition={{ type: "spring", stiffness: 300, damping: 13 }} className="flex flex-col items-center">
+                    <motion.div initial={{ y: -260, opacity: 0 }} animate={{ y: 0, opacity: 1 }} transition={{ type: "spring", stiffness: 300, damping: 13 }} className="flex w-full min-w-0 flex-col items-center">
                       <Avatar id={p.avatar} size={place === 1 ? 96 : 76} crown={place === 1} mood="happy" />
-                      <span className="mt-1 max-w-full truncate text-center text-base font-black sm:text-lg">{p.name}</span>
+                      <span className="mt-1 block w-full truncate px-1 text-center text-base font-black sm:text-lg" title={p.name}>
+                        {shortName(p.name)}
+                      </span>
                       <span className="font-mono text-sm font-bold text-amber-200">
                         <CountUp to={p.score ?? 0} duration={1.4} /> pts
                       </span>
@@ -816,7 +810,7 @@ function ResultsTable({ players, total, title }: { players: LivePlayer[]; total:
     URL.revokeObjectURL(a.href);
   };
   return (
-    <div className="overflow-hidden rounded-3xl border border-white/10 bg-white/[0.06] backdrop-blur">
+    <div className="overflow-hidden rounded-3xl border border-white/10 bg-white/[0.06]">
       <div className="flex items-center justify-between border-b border-white/10 px-4 py-3">
         <p className="font-headline text-lg font-black">Full results</p>
         <button onClick={csv} className="inline-flex items-center gap-1.5 rounded-xl bg-white/10 px-3 py-1.5 text-sm font-bold hover:bg-white/20">
@@ -842,7 +836,7 @@ function ResultsTable({ players, total, title }: { players: LivePlayer[]; total:
                 <td className="px-2 py-2">
                   <span className="flex items-center gap-2">
                     <Avatar id={p.avatar} size={28} bob={false} />
-                    <span className="truncate font-semibold">{p.name}</span>
+                    <span className="block max-w-[12rem] truncate font-semibold sm:max-w-[20rem]" title={p.name}>{p.name}</span>
                   </span>
                 </td>
                 <td className="px-2 py-2 text-right font-mono font-bold">{(p.score ?? 0).toLocaleString()}</td>
