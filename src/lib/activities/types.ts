@@ -179,7 +179,30 @@ export type MultiQ = Base & { kind: "multi"; prompt: string; options: Choice[]; 
 /** clues are revealed one by one; fewer clues = more marks (one mark per clue left unseen + 1) */
 export type MysteryQ = Base & { kind: "mystery"; clues: string[]; options: Choice[]; answer: string };
 
+/**
+ * one drop-down (or pick box) of an exam-style performance-based question (PBQ). The picture
+ * around it is drawn by the section's `scene`; the options come from `section.lists[list]`.
+ */
+export type DropdownQ = Base & {
+  kind: "dd";
+  /** the option list in section.lists */
+  list: string;
+  /** what this box is, e.g. "Row 2 · Attack" (shown when marking and in the PDF) */
+  label: string;
+  answer: string;
+  /** why a wrong option is wrong (falls back to the option's `means`) */
+  why?: Record<string, string>;
+  /**
+   * boxes with the same group may hold their answers in any order (e.g. two power supplies):
+   * a pick is right if the group still needs that answer
+   */
+  group?: string;
+  /** a checkbox ("select all that apply"): an empty box counts as "not ticked", a valid answer */
+  check?: boolean;
+};
+
 export type Question =
+  | DropdownQ
   | McqQ
   | TfQ
   | MatchQ
@@ -255,6 +278,12 @@ export type Section = {
   hub?: string;
   /** which A4 sheet the section is printed on (default 1) — every sheet must fit one A4 page */
   page?: number;
+  /** the scenario / instructions printed under the section title (exam-style questions) */
+  intro?: string;
+  /** option lists for "dd" questions */
+  lists?: Record<string, { id: string; text: string; means?: string }[]>;
+  /** the drawing that holds the "dd" boxes of an exam-style question */
+  scene?: "attacks" | "infection" | "vpn" | "cloud" | "resilience" | "webarch" | "darkweb";
   questions: Question[];
 };
 
@@ -263,8 +292,16 @@ export type ActivityDefinition = {
   /** bump when questions change — older saved answers are then ignored */
   version: number;
   title: string;
-  /** the lessons this activity covers, e.g. [1, 2] */
+  /** the lessons this activity covers, e.g. [1, 2] (empty for an extra activity) */
   lessons: number[];
+  /** an extra activity, not tied to a lesson (listed under "Extra activities") */
+  extra?: boolean;
+  /** shown instead of "Lesson n" for an extra activity, e.g. "Exam practice" */
+  label?: string;
+  /** students may download the model answer (PDF) too */
+  studentModel?: boolean;
+  /** students may solve it again after submitting (the new attempt replaces the shown result; the best score is kept) */
+  retake?: boolean;
   durationMin: number;
   /** e.g. "Work alone" */
   mode: string;

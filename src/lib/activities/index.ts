@@ -14,6 +14,7 @@ import { maliciousIndicators } from "./lesson-13";
 import { securityGovernance } from "./lesson-14";
 import { riskManagement } from "./lesson-15";
 import { dataProtection } from "./lesson-16";
+import { dropdownQuestions } from "./extra-dropdowns";
 
 /** in lesson order */
 export const ACTIVITIES: ActivityDefinition[] = [
@@ -32,7 +33,12 @@ export const ACTIVITIES: ActivityDefinition[] = [
   securityGovernance,
   riskManagement,
   dataProtection,
+  // extra activities (not tied to a lesson)
+  dropdownQuestions,
 ];
+
+/** activities that are not tied to a lesson */
+export const EXTRA_ACTIVITIES = () => ACTIVITIES.filter((a) => a.extra);
 
 export const getActivity = (id: string) => ACTIVITIES.find((a) => a.id === id);
 
@@ -74,6 +80,9 @@ export function chapterRows(): ChapterRow[] {
   }
   return rows;
 }
+
+/** "Lesson 4" / "Lessons 1 & 2", or the label of an extra activity */
+export const activityLabel = (def: ActivityDefinition) => def.label ?? lessonLabel(def.lessons);
 
 export const lessonLabel = (lessons: number[]) =>
   lessons.length === 1 ? `Lesson ${lessons[0]}` : `Lessons ${lessons.slice(0, -1).join(", ")} & ${lessons[lessons.length - 1]}`;

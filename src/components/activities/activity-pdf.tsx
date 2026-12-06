@@ -11,7 +11,7 @@ import { createRoot } from "react-dom/client";
 import { AnimatePresence, MotionGlobalConfig } from "framer-motion";
 
 import { ActivityPaper } from "@/components/activities/activity-paper";
-import { lessonLabel } from "@/lib/activities";
+import { activityLabel } from "@/lib/activities";
 import { gradeActivity, modelAnswers } from "@/lib/activities/grading";
 import type { ActivityDefinition, ActivityProgress } from "@/lib/activities/types";
 
@@ -21,12 +21,15 @@ export type PaperInput = { student: PaperStudent; progress: ActivityProgress };
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const safeName = (s: string) => (s || "student").replace(/[\\/:*?"<>|]+/g, "").replace(/\s+/g, "_").slice(0, 60);
 
-export const paperFileName = (def: ActivityDefinition, s: PaperStudent) =>
-  `Activity_L${def.lessons.join("-")}_${safeName(s.name || s.email)}.pdf`;
-export const papersZipName = (def: ActivityDefinition, batch: string) =>
-  `Activity_L${def.lessons.join("-")}_${safeName(batch)}_${new Date().toISOString().slice(0, 10)}.zip`;
+/** "L4" / "L1-2", or a short name for an extra activity */
+const fileTag = (def: ActivityDefinition) => (def.lessons.length ? `L${def.lessons.join("-")}` : safeName(def.title));
 
-export const modelAnswerFileName = (def: ActivityDefinition) => `Activity_L${def.lessons.join("-")}_Model-Answer.pdf`;
+export const paperFileName = (def: ActivityDefinition, s: PaperStudent) =>
+  `Activity_${fileTag(def)}_${safeName(s.name || s.email)}.pdf`;
+export const papersZipName = (def: ActivityDefinition, batch: string) =>
+  `Activity_${fileTag(def)}_${safeName(batch)}_${new Date().toISOString().slice(0, 10)}.zip`;
+
+export const modelAnswerFileName = (def: ActivityDefinition) => `Activity_${fileTag(def)}_Model-Answer.pdf`;
 
 /** Draw a paper off-screen: one canvas per A4 sheet. */
 async function renderSheets(paper: React.ReactElement): Promise<HTMLCanvasElement[]> {
@@ -103,7 +106,7 @@ export async function activityPaperPdf(def: ActivityDefinition, input: PaperInpu
   return toPdf(
     await paperSheets(def, input),
     `${def.title} — ${input.student.name || input.student.email}`,
-    `${lessonLabel(def.lessons)} · ${input.progress.score}/${input.progress.maxScore}`,
+    `${activityLabel(def)} · ${input.progress.score}/${input.progress.maxScore}`,
   );
 }
 
@@ -122,7 +125,7 @@ export async function modelAnswerPdf(def: ActivityDefinition): Promise<Blob> {
       model
     />,
   );
-  return toPdf(canvases, `${def.title} — Model answer`, `${lessonLabel(def.lessons)} · answer key`);
+  return toPdf(canvases, `${def.title} — Model answer`, `${activityLabel(def)} · answer key`);
 }
 
 /** Every submitted paper of a batch in one ZIP. */

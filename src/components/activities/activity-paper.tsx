@@ -12,9 +12,10 @@ import { ArrowDown, ArrowLeft, ArrowRight, Bomb, Brain, Briefcase, Bug, Building
 
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { TooltipProvider } from "@/components/ui/tooltip";
-import { lessonLabel } from "@/lib/activities";
+import { activityLabel } from "@/lib/activities";
+import { PbqScene, type SlotOpts } from "./pbq-scenes";
 import { KEYS, LETTERS, dialSide, marksOf, maxScore, parseMystery, questionCount, seededOrder, startOrder, type Grade, type QuestionResult } from "@/lib/activities/grading";
-import type { ActivityDefinition, Answers, Evidence, Question, Section } from "@/lib/activities/types";
+import type { ActivityDefinition, Answers, DropdownQ, Evidence, Question, Section } from "@/lib/activities/types";
 
 export const SHEET_W = 794; // A4 at 96 dpi
 export const SHEET_H = 1123;
@@ -332,6 +333,150 @@ function Picker({
         )}
       </PopoverContent>
     </Popover>
+  );
+}
+
+/**
+ * one answer box of an exam-style PBQ: a drop-down ("box" / "dark"), a radio list, or a
+ * "?" icon (circle). After marking a ✓ / ✗ sits on its corner.
+ */
+function DdBox({ q, section, value, set, r, locked, o }: { q: DropdownQ; section: Section; value: string; set: (v: string) => void; r?: QuestionResult; locked: boolean; o: SlotOpts }) {
+  const print = usePrint();
+  const [open, setOpen] = useState(false);
+  const list = section.lists?.[q.list] ?? [];
+  const picked = list.find((x) => x.id === value);
+  const variant = o.variant ?? "box";
+  const mark = r ? <MiniMark r={r} explain={q.explain} /> : null;
+
+  if (variant === "check") {
+    const on = value === q.answer || (!!value && value !== "not-ticked");
+    const box = !r ? (on ? "border-blue-700 bg-blue-700" : "border-slate-400 bg-white") : r.correct ? (on ? "border-emerald-600 bg-emerald-600" : "border-emerald-600 bg-white") : on ? "border-red-500 bg-red-500" : "border-red-500 bg-white";
+    return (
+      <span className="flex items-center gap-1">
+        <Press
+          disabled={locked}
+          onClick={() => set(on ? "" : "ticked")}
+          className={`flex items-center gap-1.5 rounded px-0.5 text-left leading-tight ${o.className ?? "text-[12px]"} ${locked ? "cursor-default" : "cursor-pointer hover:bg-white/60"}`}
+        >
+          <span className={`flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded-[3px] border-2 ${box}`}>{on && <Check className="h-2.5 w-2.5 text-white" strokeWidth={4} />}</span>
+          <span className={on ? `font-semibold ${!r ? PEN : r.correct ? "text-emerald-700" : "text-red-600"}` : ""}>{o.label ?? q.label}</span>
+        </Press>
+        {mark}
+      </span>
+    );
+  }
+
+  if (variant === "radio" || variant === "radio-row")
+    return (
+      <div className={`flex ${variant === "radio-row" ? "flex-row flex-wrap items-center gap-x-2.5" : "flex-col"} gap-y-0.5`}>
+        {list.map((opt) => {
+          const on = value === opt.id;
+          const tone = !on ? "" : !r ? PEN : r.correct ? "text-emerald-700" : "text-red-600";
+          const dot = !on ? "border-slate-400 bg-white" : !r ? "border-blue-700 bg-blue-700" : r.correct ? "border-emerald-600 bg-emerald-600" : "border-red-500 bg-red-500";
+          return (
+            <Press
+              key={opt.id}
+              disabled={locked}
+              onClick={() => set(on ? "" : opt.id)}
+              className={`flex items-center gap-1 rounded px-0.5 leading-tight ${o.className ?? "text-[11.5px]"} ${locked ? "cursor-default" : "cursor-pointer hover:bg-blue-50"}`}
+            >
+              <span className={`block h-3 w-3 shrink-0 rounded-full border-2 ${dot}`} style={on ? { boxShadow: "inset 0 0 0 1.5px #fff" } : undefined} />
+              <span className={on ? `font-bold ${tone}` : o.className ? "" : "text-slate-600"}>{opt.text}</span>
+            </Press>
+          );
+        })}
+        {mark}
+      </div>
+    );
+
+  const options = (
+    <PopoverContent className="w-auto min-w-[10rem] max-w-xs p-1" align="start" collisionPadding={10}>
+      <div className="max-h-[min(23rem,60vh)] overflow-y-auto">
+        {list.map((opt) => (
+          <button
+            key={opt.id}
+            type="button"
+            onClick={() => {
+              set(opt.id);
+              setOpen(false);
+            }}
+            className={`flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-sm hover:bg-muted ${opt.id === value ? "bg-muted font-semibold" : ""}`}
+          >
+            {o.icons?.[opt.id] && <span className="text-amber-500">{o.icons[opt.id]}</span>}
+            {opt.text}
+          </button>
+        ))}
+      </div>
+      {value && (
+        <button
+          type="button"
+          onClick={() => {
+            set("");
+            setOpen(false);
+          }}
+          className="mt-1 w-full rounded border-t px-2 py-1 text-left text-xs text-muted-foreground hover:bg-muted"
+        >
+          Clear
+        </button>
+      )}
+    </PopoverContent>
+  );
+
+  let face: React.ReactNode;
+  if (variant === "circle") {
+    const ring = r ? (r.correct ? "#10b981" : "#ef4444") : picked ? "#1d4ed8" : "#f0a92b";
+    face = (
+      <div className="flex flex-col items-center" style={{ width: o.w ?? 80 }}>
+        <span
+          className={`flex h-[46px] w-[46px] items-center justify-center rounded-full border-[3px] border-white text-white shadow ${picked ? "bg-[#f2a93b]" : "bg-[#f7c55a]"}`}
+          style={{ boxShadow: `0 0 0 2.5px ${ring}` }}
+        >
+          {picked ? o.icons?.[picked.id] : <span className="text-[22px] font-black leading-none">?</span>}
+        </span>
+        <span className={`mt-0.5 min-h-[12px] rounded bg-white/90 px-1 text-center text-[9.5px] font-bold leading-tight ${picked ? PEN : "text-slate-400"}`}>{picked?.text ?? "choose"}</span>
+      </div>
+    );
+  } else {
+    const dark = variant === "dark";
+    const tone = r
+      ? r.correct
+        ? dark
+          ? "border-emerald-400 bg-emerald-950"
+          : "border-emerald-500 bg-emerald-50"
+        : dark
+        ? "border-red-400 bg-red-950"
+        : "border-red-500 bg-red-50"
+      : picked
+      ? dark
+        ? "border-sky-400 bg-black"
+        : "border-blue-600 bg-white"
+      : dark
+      ? "border-slate-300 bg-black"
+      : "border-slate-400 bg-white";
+    face = (
+      <div className={`flex min-h-[25px] items-center gap-1 rounded border-[1.5px] px-1.5 py-[3px] text-left text-[11.5px] leading-tight ${tone}`} style={{ width: o.w }}>
+        <span className={`min-w-0 flex-1 ${picked ? `font-semibold ${dark ? "text-sky-300" : PEN}` : dark ? "text-slate-400" : "text-slate-400"}`}>{picked?.text ?? o.placeholder ?? "Select"}</span>
+        {!print && <ChevronDown className={`h-3 w-3 shrink-0 ${dark ? "text-slate-300" : "text-slate-500"}`} />}
+      </div>
+    );
+  }
+
+  return (
+    <span className="relative inline-block align-middle">
+      {print ? (
+        face
+      ) : (
+        <Popover open={open} onOpenChange={(v) => !locked && setOpen(v)}>
+          <PopoverTrigger asChild disabled={locked}>
+            <button type="button" className={`block rounded ${locked ? "cursor-default" : "cursor-pointer hover:brightness-95"}`} aria-label={q.label}>
+              {face}
+            </button>
+          </PopoverTrigger>
+          {options}
+        </Popover>
+      )}
+      {mark && <span className={`absolute z-10 ${variant === "circle" ? "-right-0 -top-1.5" : "-right-2 -top-2.5"}`}>{mark}</span>}
+    </span>
   );
 }
 
@@ -3477,6 +3622,8 @@ export function ActivityPaper({ def, answers, grade, revealed, locked, seed, dnd
           return null; // drawn by HeatBoard
         case "code":
           return <CodeRow key={q.id} {...props} q={q} />;
+        case "dd":
+          return null; // drawn by PbqScene
         case "toggle":
         case "cycle":
         case "cell":
@@ -3520,6 +3667,8 @@ export function ActivityPaper({ def, answers, grade, revealed, locked, seed, dnd
             <span className="text-sm font-bold text-[#f7861e]">{marks} marks</span>
           )}
         </div>
+
+        {s.intro && <p className="mt-1.5 text-[12.5px] leading-snug text-slate-700">{s.intro}</p>}
 
         {s.table && (
           <table className="mt-2 w-full border-collapse overflow-hidden rounded-md text-xs">
@@ -3568,7 +3717,18 @@ export function ActivityPaper({ def, answers, grade, revealed, locked, seed, dnd
           </div>
         )}
 
-        {kind === "sort" && s.bins ? (
+        {kind === "dd" && s.scene ? (
+          <PbqScene
+            section={s}
+            answers={answers}
+            print={!!print}
+            slot={(qid, o = {}) => {
+              const q = s.questions.find((x) => x.id === qid);
+              if (!q || q.kind !== "dd") return null;
+              return <DdBox q={q} section={s} value={answers[qid] ?? ""} set={(v) => setAnswer(qid, v)} r={resultOf(qid)} locked={locked} o={o} />;
+            }}
+          />
+        ) : kind === "sort" && s.bins ? (
           <SortBoard section={s} answers={answers} setAnswer={setAnswer} resultOf={resultOf} dnd={dnd} seed={seed} />
         ) : kind === "grid" && s.columns ? (
           <GridTable section={s} answers={answers} setAnswer={setAnswer} resultOf={resultOf} locked={locked} />
@@ -3638,7 +3798,7 @@ export function ActivityPaper({ def, answers, grade, revealed, locked, seed, dnd
                       <div className="min-w-0 flex-1">
                         <h1 className="text-2xl font-extrabold leading-tight text-[#16164f]">{def.title}</h1>
                         <div className="mt-0.5 text-sm text-slate-500">
-                          CompTIA Security+ SY0-701 | {lessonLabel(def.lessons)} | {def.durationMin} minutes | {def.mode}
+                          CompTIA Security+ SY0-701 | {activityLabel(def)} | {def.durationMin} minutes | {def.mode}
                         </div>
                       </div>
                       <div className="shrink-0 rounded-lg border-2 border-[#16164f] px-3 py-1 text-center">
@@ -3718,7 +3878,7 @@ export function ActivityPaper({ def, answers, grade, revealed, locked, seed, dnd
                     <div className="text-sm font-bold text-[#16164f]">
                       {title} <span className="font-normal text-slate-400">— continued</span>
                     </div>
-                    <div className="text-xs text-slate-400">{lessonLabel(def.lessons)}</div>
+                    <div className="text-xs text-slate-400">{activityLabel(def)}</div>
                   </div>
                 )}
 

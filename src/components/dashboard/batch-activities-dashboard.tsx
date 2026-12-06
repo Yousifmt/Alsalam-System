@@ -26,7 +26,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Separator } from "@/components/ui/separator";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useToast } from "@/hooks/use-toast";
-import { ACTIVITIES, isCurrentActivity, lessonLabel } from "@/lib/activities";
+import { ACTIVITIES, activityLabel, isCurrentActivity } from "@/lib/activities";
 import { downloadBlob } from "@/lib/labs/lab-report";
 import { activityPaperPdf, activityPapersZip, paperFileName, papersZipName, type PaperStudent } from "@/components/activities/activity-pdf";
 import { fmtDate } from "@/components/activities/activity-paper";
@@ -39,7 +39,7 @@ type Entry = { student: PaperStudent; results: Record<string, ActivityProgress>;
 type Row = { student: PaperStudent; progress: ActivityProgress | null; draft: ActivityDraft | null; last: number };
 
 const pct = (a: number, b: number) => (b ? Math.round((a / b) * 100) : 0);
-const titleOf = (d: ActivityDefinition) => `${lessonLabel(d.lessons)} — ${d.title.replace(/^Individual Activity:\s*/, "")}`;
+const titleOf = (d: ActivityDefinition) => `${activityLabel(d)} — ${d.title.replace(/^Individual Activity:\s*/, "")}`;
 const scoreOf = (r: Row) => (r.progress ? pct(r.progress.score, r.progress.maxScore) : undefined);
 
 /** this student's state on one activity (answers to an older version of it don't count) */

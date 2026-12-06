@@ -12,7 +12,7 @@ import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useSta
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { motion } from "framer-motion";
-import { ArrowLeft, Check, Download, Eye, Loader2, PenLine, Send, Shrink, ZoomIn, ZoomOut } from "lucide-react";
+import { ArrowLeft, Check, Download, Eye, Loader2, PenLine, RotateCcw, Send, Shrink, ZoomIn, ZoomOut } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import {
@@ -28,7 +28,7 @@ import {
 import { ActivityPaper, SHEET_H, SHEET_W, sheetsOf, stackSize, type Carry, type Dnd } from "@/components/activities/activity-paper";
 import { useAuth } from "@/context/auth-context";
 import { useToast } from "@/hooks/use-toast";
-import { isCurrentActivity, lessonLabel } from "@/lib/activities";
+import { activityLabel, isCurrentActivity } from "@/lib/activities";
 import { answeredCount, gradeActivity, modelAnswers, questionCount, type Grade } from "@/lib/activities/grading";
 import { downloadBlob } from "@/lib/labs/lab-report";
 import type { ActivityDefinition, ActivityProgress, Answers } from "@/lib/activities/types";
@@ -81,6 +81,8 @@ export function ActivityRunner({ def }: { def: ActivityDefinition }) {
   const [saving, setSaving] = useState(false);
   /** work-in-progress saving: "saved" = in the account, "local" = only on this device */
   const [saveState, setSaveState] = useState<"idle" | "saving" | "saved" | "local">("idle");
+  /** the last submitted result while a new attempt is being solved (retake-able activities) */
+  const previous = useRef<ActivityProgress | null>(null);
   const answersRef = useRef<Answers>({});
   const scrollFrac = useRef(0);
   const restoreScroll = useRef<number | null>(null);
@@ -136,7 +138,13 @@ export function ActivityRunner({ def }: { def: ActivityDefinition }) {
       try {
         const p = await getActivityProgress(def.id, user.uid);
         if (!alive) return;
-        if (isCurrentActivity(def, p)) {
+        const again = def.retake && new URLSearchParams(window.location.search).get("again") === "1";
+        if (isCurrentActivity(def, p) && again) {
+          // "Try again" from the Activities list: start a new attempt right away
+          previous.current = p;
+          const local = readLocalDraft(user.uid, def);
+          if (local && Object.keys(local.answers).length) setAnswers(local.answers);
+        } else if (isCurrentActivity(def, p)) {
           setProgress(p);
           setAnswers(p.answers ?? {});
           setGrade(gradeActivity(def, p.answers ?? {}));
@@ -422,9 +430,9 @@ export function ActivityRunner({ def }: { def: ActivityDefinition }) {
       answers,
       score: g.score,
       maxScore: g.max,
-      attempts: 1,
-      bestScore: g.score,
-      firstSubmittedAt: now,
+      attempts: (previous.current?.attempts ?? 0) + 1,
+      bestScore: Math.max(g.score, previous.current?.bestScore ?? 0),
+      firstSubmittedAt: previous.current?.firstSubmittedAt ?? now,
       submittedAt: now,
     };
     setSaving(true);
@@ -439,10 +447,24 @@ export function ActivityRunner({ def }: { def: ActivityDefinition }) {
     }
   };
 
+  /** a retake-able activity: clear the paper and start a new attempt (the result is replaced on the next submit) */
+  const tryAgain = () => {
+    if (!def.retake || !progress) return;
+    previous.current = progress;
+    setProgress(null);
+    setGrade(null);
+    setRevealed(0);
+    setAnswers({});
+    setSaveState("idle");
+    scrollRef.current?.scrollTo({ top: 0 });
+    toast({ title: "New attempt", description: "The paper is clear — solve it again. Your best score is kept." });
+  };
+
   // one question after another
   useEffect(() => {
     if (!grade || revealed >= order.length) return;
-    const t = setTimeout(() => setRevealed((n) => n + 1), STEP_MS);
+    // a long paper (e.g. 70 PBQ boxes) is marked faster, so marking never takes more than ~8 s
+    const t = setTimeout(() => setRevealed((n) => n + 1), Math.min(STEP_MS, Math.round(8000 / Math.max(1, order.length))));
     return () => clearTimeout(t);
   }, [grade, revealed, order.length]);
 
@@ -486,6 +508,15 @@ export function ActivityRunner({ def }: { def: ActivityDefinition }) {
           </Button>
           <span className="text-xs text-slate-400">{left ? `Answer all questions to submit — ${left} left` : "All answered — ready to submit"}</span>
         </>
+      ) : allMarked && !isAdmin && def.retake ? (
+        <>
+          <Button onClick={tryAgain} disabled={saving} variant="outline">
+            <RotateCcw className="mr-2 h-4 w-4" /> Try again
+          </Button>
+          <span className="text-xs text-slate-400">
+            {progress && progress.attempts > 1 ? `Attempt ${progress.attempts} · best ${progress.bestScore}/${progress.maxScore}` : "You can solve this activity again as many times as you like."}
+          </span>
+        </>
       ) : allMarked && !isAdmin ? (
         <span className="flex items-center gap-1.5 text-xs text-slate-400">
           <Eye className="h-3.5 w-3.5" /> Submitted — this activity has one attempt.
@@ -507,7 +538,7 @@ export function ActivityRunner({ def }: { def: ActivityDefinition }) {
           <div className="min-w-0 flex-1 basis-[calc(100%-3.5rem)] sm:flex-none sm:basis-auto">
             <h1 className="truncate font-headline text-base font-bold leading-tight sm:text-lg">{def.title.replace(/^Individual Activity:\s*/, "")}</h1>
             <p className="truncate text-xs text-muted-foreground">
-              {lessonLabel(def.lessons)} · {def.durationMin} min · {def.mode}
+              {activityLabel(def)} · {def.durationMin} min · {def.mode}
             </p>
           </div>
 
@@ -603,6 +634,10 @@ export function ActivityRunner({ def }: { def: ActivityDefinition }) {
               {pdfBusy ? <Loader2 className="h-4 w-4 animate-spin sm:mr-1.5" /> : <Download className="h-4 w-4 sm:mr-1.5" />}
               <span className="hidden sm:inline">Model answer (PDF)</span>
             </Button>
+          ) : def.retake && allMarked && !marking ? (
+            <Button size="sm" variant="outline" className="px-2.5 sm:px-3" onClick={tryAgain} disabled={saving} aria-label="Try again">
+              <RotateCcw className="h-4 w-4 sm:mr-1.5" /> <span className="hidden sm:inline">Try again</span>
+            </Button>
           ) : !grade && !marking ? (
             <Button size="sm" className="px-2.5 sm:px-3" onClick={() => setConfirm(true)} disabled={!canSubmit} title={left ? `Answer all questions first (${left} left)` : undefined} aria-label="Submit">
               <Send className="h-4 w-4 sm:mr-1.5" /> <span className="hidden sm:inline">Submit</span>
@@ -665,6 +700,8 @@ export function ActivityRunner({ def }: { def: ActivityDefinition }) {
             <AlertDialogDescription>
               {isAdmin
                 ? "Preview mode — nothing is saved."
+                : def.retake
+                ? "After you submit, the paper is marked. You can try the activity again afterwards."
                 : "You have one attempt. After you submit, the paper is marked and your answers can't be changed."}
             </AlertDialogDescription>
           </AlertDialogHeader>

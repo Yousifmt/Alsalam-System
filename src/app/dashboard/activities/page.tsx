@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import { Check, Clock, ClipboardPen, Download, Eye, ListChecks, Loader2, Lock, Play, Trophy } from "lucide-react";
+import { Check, Clock, ClipboardPen, Download, Eye, ListChecks, Loader2, Lock, Play, RotateCcw, Sparkles, Trophy } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { PageHeader } from "@/components/dashboard/page-header";
@@ -11,7 +11,7 @@ import { LiveArenaPanel, LiveGameBanner } from "@/components/live/live-panels";
 import { useAuth } from "@/context/auth-context";
 import { useToast } from "@/hooks/use-toast";
 import { downloadBlob } from "@/lib/labs/lab-report";
-import { ACTIVITIES, chapterRows, isCurrentActivity, lessonLabel } from "@/lib/activities";
+import { ACTIVITIES, activityLabel, chapterRows, EXTRA_ACTIVITIES, isCurrentActivity, lessonLabel } from "@/lib/activities";
 import { answeredCount, maxScore, questionCount } from "@/lib/activities/grading";
 import type { ActivityProgress, Answers } from "@/lib/activities/types";
 import { getMyActivities, getMyActivityDrafts } from "@/services/activity-service";
@@ -84,7 +84,9 @@ export default function ActivitiesPage() {
   }, [user, isAdmin]);
 
   const rows = chapterRows();
-  const done = ACTIVITIES.filter((a) => isCurrentActivity(a, mine[a.id])).length;
+  const chapterActivities = ACTIVITIES.filter((a) => !a.extra);
+  const done = chapterActivities.filter((a) => isCurrentActivity(a, mine[a.id])).length;
+  const extras = EXTRA_ACTIVITIES();
 
   return (
     <div className="w-full space-y-6">
@@ -99,7 +101,7 @@ export default function ActivitiesPage() {
             <div className="flex items-center gap-2 rounded-full border border-amber-500/30 bg-amber-500/10 px-3.5 py-1.5 text-sm shadow-sm">
               <Trophy className="h-4 w-4 text-amber-500" />
               <b>{done}</b>
-              <span className="text-muted-foreground">/ {ACTIVITIES.length} done</span>
+              <span className="text-muted-foreground">/ {chapterActivities.length} done</span>
             </div>
           )
         }
@@ -217,6 +219,110 @@ export default function ActivitiesPage() {
           );
         })}
       </ol>
+
+      {extras.length > 0 && (
+        <section className="space-y-3">
+          <div className="flex items-center gap-2 pt-2">
+            <Sparkles className="h-5 w-5 text-accent" />
+            <h2 className="text-lg font-bold">Extra activities</h2>
+            <span className="text-sm text-muted-foreground">— exam-style practice, not tied to one chapter</span>
+          </div>
+          <ol className="space-y-4">
+            {extras.map((a) => {
+              const p = isCurrentActivity(a, mine[a.id]) ? mine[a.id] : undefined;
+              const wip = !p ? started[a.id] : undefined;
+              const canModel = isAdmin || a.studentModel;
+              return (
+                <li
+                  key={a.id}
+                  className="group relative overflow-hidden rounded-2xl border border-accent/30 bg-card text-card-foreground shadow-sm transition-all duration-200 hover:-translate-y-0.5 hover:border-accent/50 hover:shadow-xl hover:shadow-[hsl(230_50%_25%/0.08)]"
+                >
+                  <span aria-hidden className="pointer-events-none absolute inset-y-0 left-0 w-1 bg-gradient-to-b from-accent to-amber-300" />
+                  <div className="flex flex-wrap items-center gap-x-4 gap-y-3 p-4">
+                    <div
+                      className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl border-2 ${
+                        p
+                          ? "border-emerald-500 bg-emerald-500 text-white"
+                          : wip
+                          ? "border-amber-500 text-amber-600"
+                          : "border-transparent bg-gradient-to-br from-[hsl(230_50%_28%)] to-[hsl(230_55%_16%)] text-accent shadow-md shadow-[hsl(230_50%_25%/0.25)]"
+                      }`}
+                    >
+                      {p ? <Check className="h-5 w-5" strokeWidth={3} /> : <ListChecks className="h-5 w-5" />}
+                    </div>
+
+                    <div className="min-w-0 flex-1 basis-[calc(100%-4rem)] sm:basis-0">
+                      <div className="text-xs font-medium text-muted-foreground">{activityLabel(a)}</div>
+                      <div className="line-clamp-2 text-base font-semibold leading-snug sm:truncate">{a.title}</div>
+                      <p className="line-clamp-2 text-sm text-muted-foreground">{a.summary}</p>
+                    </div>
+
+                    <div className="hidden items-center gap-3 text-xs text-muted-foreground md:flex">
+                      <span className="flex items-center gap-1">
+                        <ListChecks className="h-3.5 w-3.5" /> {maxScore(a)} marks
+                      </span>
+                      <span className="flex items-center gap-1">
+                        <Clock className="h-3.5 w-3.5" /> {a.durationMin} min
+                      </span>
+                    </div>
+
+                    {!isAdmin && !loading && (
+                      <div className="flex flex-col items-start gap-0.5 pl-16 sm:items-end sm:pl-0">
+                        {p ? (
+                          <span className="rounded-full bg-emerald-600 px-2.5 py-0.5 text-xs font-semibold text-white">
+                            Done · {p.score}/{p.maxScore} ({pctOf(p.score, p.maxScore)}%)
+                            {p.attempts > 1 && ` · best ${p.bestScore}`}
+                          </span>
+                        ) : wip ? (
+                          <>
+                            <span className="rounded-full bg-amber-500 px-2.5 py-0.5 text-xs font-semibold text-white">
+                              In progress · {wip.answered}/{wip.total}
+                            </span>
+                            <span className="h-1 w-24 overflow-hidden rounded-full bg-muted">
+                              <span className="block h-1 rounded-full bg-amber-500" style={{ width: `${pctOf(wip.answered, wip.total)}%` }} />
+                            </span>
+                          </>
+                        ) : (
+                          <span className="rounded-full bg-muted px-2.5 py-0.5 text-xs font-semibold text-muted-foreground">Not started</span>
+                        )}
+                      </div>
+                    )}
+
+                    <div className="ml-auto flex flex-wrap items-center gap-2 sm:ml-0">
+                      <Button asChild size="sm" className={`rounded-xl shadow-sm ${wip && !isAdmin ? "bg-amber-500 hover:bg-amber-600" : ""}`}>
+                        <Link href={`/activity/${a.id}`}>
+                          {isAdmin || p ? <Eye className="mr-1.5 h-4 w-4" /> : <Play className="mr-1.5 h-4 w-4" />}
+                          {isAdmin ? "Model answer" : p ? "Review" : wip ? "Continue solving" : "Solve"}
+                        </Link>
+                      </Button>
+                      {!isAdmin && p && a.retake && (
+                        <Button asChild size="sm" variant="outline" className="rounded-xl">
+                          <Link href={`/activity/${a.id}?again=1`}>
+                            <RotateCcw className="mr-1.5 h-4 w-4" /> Try again
+                          </Link>
+                        </Button>
+                      )}
+                      {canModel && (
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          className="rounded-xl"
+                          onClick={() => downloadModel(a.id)}
+                          disabled={pdfFor !== null}
+                          title="Download the model answer (PDF)"
+                        >
+                          {pdfFor === a.id ? <Loader2 className="mr-1.5 h-4 w-4 animate-spin" /> : <Download className="mr-1.5 h-4 w-4" />}
+                          {isAdmin ? "PDF" : "Model answer (PDF)"}
+                        </Button>
+                      )}
+                    </div>
+                  </div>
+                </li>
+              );
+            })}
+          </ol>
+        </section>
+      )}
     </div>
   );
 }

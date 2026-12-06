@@ -1,4 +1,4 @@
-import type { ActivityDefinition, Answers, KeyId, Question, Section } from "./types";
+import type { ActivityDefinition, Answers, DropdownQ, KeyId, Question, Section } from "./types";
 // (dial and mystery answers are encoded strings — see Answers in ./types)
 
 export type QuestionResult = {
@@ -70,6 +70,8 @@ export function isAnswered(q: Question, raw: string | undefined): boolean {
       return v.split(",").filter(Boolean).length === q.answers.length;
     case "mystery":
       return !!parseMystery(v).opt;
+    case "dd":
+      return q.check ? true : v !== "";
     case "dial":
       return dialSide(v) !== "";
     default:
@@ -89,7 +91,7 @@ export function startOrder(stepIds: string[], seed: string): string[] {
   return o.map((i) => stepIds[i]);
 }
 
-function gradeOne(q: Question, section: Section, raw: string | undefined): QuestionResult {
+function gradeOne(q: Question, section: Section, raw: string | undefined, all: Answers = {}): QuestionResult {
   const a = (raw ?? "").trim();
   const none = "Not answered.";
   const one = (correct: boolean, given: string, expected: string, why: string): QuestionResult => ({
@@ -101,6 +103,31 @@ function gradeOne(q: Question, section: Section, raw: string | undefined): Quest
     why: correct ? "" : a ? why : none,
   });
   switch (q.kind) {
+    case "dd": {
+      const list = section.lists?.[q.list] ?? [];
+      const text = (id: string) => list.find((o) => o.id === id)?.text ?? "";
+      if (q.check) {
+        // a checkbox: empty = not ticked
+        const v = a || "not-ticked";
+        const ok = v === q.answer;
+        const picked = list.find((o) => o.id === v);
+        return { correct: ok, points: ok ? 1 : 0, max: 1, given: text(v), expected: text(q.answer), why: ok ? "" : picked?.means ?? "" };
+      }
+      let ok = a === q.answer;
+      let expected = text(q.answer);
+      if (q.group) {
+        // a group (e.g. two power supplies) may be filled in any order: a pick is right while
+        // the group still needs that answer (so picking the same one twice scores once)
+        const slots = section.questions.filter((x): x is DropdownQ => x.kind === "dd" && x.group === q.group);
+        const need = slots.filter((x) => x.answer === a).length;
+        const before = slots.slice(0, slots.findIndex((x) => x.id === q.id)).filter((x) => (all[x.id] ?? "").trim() === a).length;
+        ok = !!a && before < need;
+        const names = Array.from(new Set(slots.map((x) => text(x.answer))));
+        if (names.length > 1) expected = `${names.join(" / ")} (in any order)`;
+      }
+      const picked = list.find((o) => o.id === a);
+      return one(ok, text(a), expected, q.why?.[a] ?? (picked?.means ? `${picked.text}: ${picked.means}` : ""));
+    }
     case "mcq":
     case "odd": {
       const right = q.options.find((o) => o.id === q.answer)!;
@@ -293,7 +320,7 @@ export function gradeActivity(def: ActivityDefinition, answers: Answers): Grade 
     let ss = 0;
     let sm = 0;
     for (const q of s.questions) {
-      const r = gradeOne(q, s, answers[q.id]);
+      const r = gradeOne(q, s, answers[q.id], answers);
       results[q.id] = r;
       ss += r.points;
       sm += r.max;
