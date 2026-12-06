@@ -28,6 +28,7 @@ import {
 import { ActivityPaper, SHEET_H, SHEET_W, sheetsOf, stackSize, type Carry, type Dnd } from "@/components/activities/activity-paper";
 import { useAuth } from "@/context/auth-context";
 import { useToast } from "@/hooks/use-toast";
+import { ToastAction } from "@/components/ui/toast";
 import { activityLabel, isCurrentActivity } from "@/lib/activities";
 import { answeredCount, gradeActivity, modelAnswers, questionCount, type Grade } from "@/lib/activities/grading";
 import { downloadBlob } from "@/lib/labs/lab-report";
@@ -136,7 +137,18 @@ export function ActivityRunner({ def }: { def: ActivityDefinition }) {
     let alive = true;
     (async () => {
       try {
-        const p = await getActivityProgress(def.id, user.uid);
+        // a failed read must not show a blank paper over a submitted result: keep trying (weak Wi-Fi)
+        let p: ActivityProgress | null = null;
+        for (let tries = 0; ; tries++) {
+          try {
+            p = await getActivityProgress(def.id, user.uid);
+            break;
+          } catch (e) {
+            console.error("Failed to load the activity result, retrying", e);
+            await new Promise((r) => setTimeout(r, Math.min(10_000, 1_500 * (tries + 1))));
+            if (!alive) return;
+          }
+        }
         if (!alive) return;
         const again = def.retake && new URLSearchParams(window.location.search).get("again") === "1";
         if (isCurrentActivity(def, p) && again) {
@@ -419,8 +431,6 @@ export function ActivityRunner({ def }: { def: ActivityDefinition }) {
     }, 900);
 
     if (!user || isAdmin) return;
-    localStorage.removeItem(draftKey(user.uid, def));
-    deleteActivityDraft(user.uid, def.id).catch((e) => console.error(e)); // submitted: no draft any more
     const now = Date.now();
     const next: ActivityProgress = {
       activityId: def.id,
@@ -435,13 +445,30 @@ export function ActivityRunner({ def }: { def: ActivityDefinition }) {
       firstSubmittedAt: previous.current?.firstSubmittedAt ?? now,
       submittedAt: now,
     };
+    await persist(next);
+  };
+
+  /** save the result; the draft is removed only once the result is safely stored (weak Wi-Fi: retry) */
+  const persist = async (next: ActivityProgress) => {
+    if (!user) return;
     setSaving(true);
     try {
       await saveActivityProgress(next);
       setProgress(next);
+      localStorage.removeItem(draftKey(user.uid, def));
+      deleteActivityDraft(user.uid, def.id).catch((e) => console.error(e)); // submitted: no draft any more
     } catch (e) {
       console.error(e);
-      toast({ variant: "destructive", title: "Could not save your result", description: String((e as Error)?.message ?? e) });
+      toast({
+        variant: "destructive",
+        title: "Your result was not saved",
+        description: "Check your internet connection, then press Save again.",
+        action: (
+          <ToastAction altText="Save again" onClick={() => void persist(next)}>
+            Save again
+          </ToastAction>
+        ),
+      });
     } finally {
       setSaving(false);
     }

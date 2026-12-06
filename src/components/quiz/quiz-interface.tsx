@@ -153,6 +153,13 @@ export function QuizInterface({
 
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const autoSubmittedRef = useRef(false);
+  const autoRetryRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(
+    () => () => {
+      if (autoRetryRef.current) clearTimeout(autoRetryRef.current);
+    },
+    []
+  );
 
   // practice grading state
   const [isGraded, setIsGraded] = useState(false);
@@ -204,8 +211,13 @@ export function QuizInterface({
       if (!autoSubmittedRef.current && onSubmitFinalize) {
         autoSubmittedRef.current = true;
         if (timerRef.current) clearInterval(timerRef.current);
-        const result = computeResult();
-        onSubmitFinalize(result);
+        // time is up: hand the quiz in; if the connection fails, keep trying every few seconds
+        const send = () => {
+          Promise.resolve(onSubmitFinalize(computeResult())).catch(() => {
+            autoRetryRef.current = setTimeout(send, 5000);
+          });
+        };
+        send();
       }
       return;
     }
@@ -412,7 +424,11 @@ export function QuizInterface({
   const handleManualSubmit = async () => {
     if (!onSubmitFinalize) return;
     const result = computeResult();
-    await onSubmitFinalize(result);
+    try {
+      await onSubmitFinalize(result);
+    } catch {
+      /* the page shows what went wrong; the student can press Submit again */
+    }
   };
 
   const currentQuestion = processedQuestions[currentQuestionIndex];

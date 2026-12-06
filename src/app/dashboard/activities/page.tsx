@@ -225,7 +225,7 @@ export default function ActivitiesPage() {
           <div className="flex items-center gap-2 pt-2">
             <Sparkles className="h-5 w-5 text-accent" />
             <h2 className="text-lg font-bold">Extra activities</h2>
-            <span className="text-sm text-muted-foreground">— exam-style practice, not tied to one chapter</span>
+            <span className="text-sm text-muted-foreground">— real questions from previous final exams</span>
           </div>
           <ol className="space-y-4">
             {extras.map((a) => {

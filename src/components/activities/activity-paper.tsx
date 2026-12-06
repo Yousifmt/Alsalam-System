@@ -349,7 +349,7 @@ function DdBox({ q, section, value, set, r, locked, o }: { q: DropdownQ; section
   const mark = r ? <MiniMark r={r} explain={q.explain} /> : null;
 
   if (variant === "check") {
-    const on = value === q.answer || (!!value && value !== "not-ticked");
+    const on = value === "ticked";
     const box = !r ? (on ? "border-blue-700 bg-blue-700" : "border-slate-400 bg-white") : r.correct ? (on ? "border-emerald-600 bg-emerald-600" : "border-emerald-600 bg-white") : on ? "border-red-500 bg-red-500" : "border-red-500 bg-white";
     return (
       <span className="flex items-center gap-1">

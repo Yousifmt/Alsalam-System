@@ -10,7 +10,6 @@
 import React, { useState } from "react";
 import {
   BrickWall,
-  Building2,
   Cloud,
   Copy,
   Database,
@@ -20,6 +19,8 @@ import {
   Notebook,
   NotebookText,
   Search,
+  Globe,
+  Server,
   Network,
   Scaling,
 } from "lucide-react";
@@ -60,6 +61,8 @@ export function PbqScene(p: SceneProps) {
       return <DarkWeb {...p} />;
     case "resilience":
       return <Resilience {...p} />;
+    case "threat":
+      return <Threat {...p} />;
     default:
       return null;
   }
@@ -533,12 +536,110 @@ function CloudScene({ slot }: SceneProps) {
 
 /* ================================================================ 5. VPN */
 
-function Concentrator() {
+/** the orange VPN concentrator of the source picture: a white-ringed circle, a 3D box with two arrows, a check badge */
+function ConcentratorSvg({ cx: X, cy: Y }: { cx: number; cy: number }) {
+  const cx = 0;
+  const cy = 0;
   return (
-    <svg width="64" height="52" viewBox="0 0 64 52">
-      <circle cx="32" cy="26" r="25" fill="#f2a93b" stroke="#fff" strokeWidth="3" />
-      <rect x="15" y="14" width="34" height="24" rx="3" fill="#fde7c2" stroke="#c97a10" strokeWidth="2" />
-      <path d="M20 22 H42 M38 18 L42 22 L38 26 M44 31 H22 M26 27 L22 31 L26 35" stroke="#c97a10" strokeWidth="2" fill="none" />
+    <g transform={`translate(${X} ${Y}) scale(3)`}>
+      <circle cx={0} cy={0} r={50} fill="#e9a23b" stroke="#fffaf0" strokeWidth={6} />
+      {/* the box: top, side and front faces */}
+      <polygon points={`${cx - 30},${cy - 22} ${cx - 20},${cy - 31} ${cx + 30},${cy - 31} ${cx + 20},${cy - 22}`} fill="#fbe3bb" stroke="#fff" strokeWidth={1.5} />
+      <polygon points={`${cx + 20},${cy - 22} ${cx + 30},${cy - 31} ${cx + 30},${cy + 18} ${cx + 20},${cy + 27}`} fill="#f6d39c" stroke="#fff" strokeWidth={1.5} />
+      <rect x={cx - 30} y={cy - 22} width={50} height={49} fill="#fdf0d8" stroke="#fff" strokeWidth={1.5} />
+      {/* two pipes with arrows */}
+      <rect x={cx - 26} y={cy - 14} width={40} height={13} rx={6.5} fill="#f1c27a" stroke="#fff" strokeWidth={1.5} />
+      <rect x={cx - 26} y={cy + 5} width={40} height={13} rx={6.5} fill="#f1c27a" stroke="#fff" strokeWidth={1.5} />
+      <path d={`M${cx - 20} ${cy - 7.5} H${cx + 6} M${cx + 1} ${cy - 11.5} L${cx + 7} ${cy - 7.5} L${cx + 1} ${cy - 3.5}`} stroke="#fff" strokeWidth={2.2} fill="none" />
+      <path d={`M${cx + 8} ${cy + 11.5} H${cx - 18} M${cx - 13} ${cy + 7.5} L${cx - 19} ${cy + 11.5} L${cx - 13} ${cy + 15.5}`} stroke="#fff" strokeWidth={2.2} fill="none" />
+      <ellipse cx={cx + 25} cy={cy - 13} rx={2.5} ry={5} fill="#e9a23b" />
+      <ellipse cx={cx + 25} cy={cy + 5} rx={2.5} ry={5} fill="#e9a23b" />
+      {/* check badge */}
+      <circle cx={cx + 34} cy={cy + 36} r={14} fill="#e9a23b" stroke="#fffaf0" strokeWidth={3.5} />
+      <path d={`M${cx + 27} ${cy + 36} L${cx + 32} ${cy + 41} L${cx + 41} ${cy + 31}`} stroke="#fff" strokeWidth={3.5} fill="none" strokeLinecap="round" strokeLinejoin="round" />
+    </g>
+  );
+}
+
+/** an office building in a white-ringed circle */
+function BranchSvg({ cx, cy }: { cx: number; cy: number }) {
+  const win = [];
+  for (let r = 0; r < 4; r++) for (let c = 0; c < 3; c++) win.push(<rect key={`${r}${c}`} x={-9.5 + c * 6.5} y={-16 + r * 6} width={5} height={4.6} fill="#79adf3" />);
+  return (
+    <g transform={`translate(${cx} ${cy}) scale(2.8)`}>
+      <circle cx={0} cy={0} r={30} fill="#79adf3" stroke="#fff" strokeWidth={4.5} />
+      <rect x={-12} y={-18} width={24} height={36} fill="#fff" />
+      {win}
+      <rect x={-2.5} y={9} width={5} height={9} fill="#79adf3" />
+      <rect x={-1.2} y={10.5} width={2.4} height={7.5} fill="#fff" />
+    </g>
+  );
+}
+
+/** the network picture of the source question: same layout, labels and addresses */
+function VpnPicture() {
+  const RED = "#c0242f";
+  const txt = { fill: "#fff", fontSize: 19, fontWeight: 800, fontFamily: "'PT Sans', Arial, sans-serif" } as const;
+  const puffs: [number, number, number][] = [
+    [610, 85, 78], [530, 130, 76], [700, 120, 80], [440, 190, 66], [790, 185, 70], [355, 240, 52], [875, 232, 52],
+    [560, 210, 80], [660, 220, 78], [930, 255, 34], [305, 265, 36], [480, 250, 56], [760, 255, 58],
+  ];
+  return (
+    <svg viewBox="0 0 1188 680" width="100%" className="block">
+      <rect x={0} y={0} width={1188} height={680} rx={26} fill="#79adf3" />
+      {/* red links (they run up into the cloud) */}
+      <g stroke={RED} strokeWidth={5} fill="none">
+        <path d="M275 230 V350" />
+        <path d="M922 230 V350" />
+        <path d="M420 489 H532 V225" />
+        <path d="M778 489 H666 V225" />
+      </g>
+      {/* the Internet cloud */}
+      <g opacity={0.93}>
+        {puffs.map(([x, y, r]) => (
+          <circle key={`${x}-${y}`} cx={x} cy={y} r={r} fill="#fff" />
+        ))}
+      </g>
+      <text x={603} y={177} textAnchor="middle" fill={RED} fontSize={19} fontWeight={800} fontFamily="'PT Sans', Arial, sans-serif">
+        Internet
+      </text>
+      {/* branch offices */}
+      <text x={275} y={49} textAnchor="middle" {...txt}>
+        Branch office 1
+      </text>
+      <BranchSvg cx={275} cy={152} />
+      <text x={922} y={49} textAnchor="middle" {...txt}>
+        Branch office 2
+      </text>
+      <BranchSvg cx={922} cy={152} />
+      {/* labels above the concentrators */}
+      <text x={150} y={328} textAnchor="middle" {...txt}>
+        192.168.1.0/24
+      </text>
+      <text x={425} y={328} textAnchor="middle" {...txt}>
+        VPN concentrator 1
+      </text>
+      <text x={773} y={328} textAnchor="middle" {...txt}>
+        VPN concentrator 2
+      </text>
+      <text x={1058} y={328} textAnchor="middle" {...txt}>
+        192.168.2.0/24
+      </text>
+      <ConcentratorSvg cx={270} cy={497} />
+      <ConcentratorSvg cx={928} cy={497} />
+      {/* the concentrators' Internet addresses */}
+      <text x={436} y={530} {...txt}>
+        5.5.5.10/24
+      </text>
+      <text x={436} y={558} {...txt}>
+        255.255.255.0
+      </text>
+      <text x={766} y={530} textAnchor="end" {...txt}>
+        5.5.5.20/24
+      </text>
+      <text x={766} y={558} textAnchor="end" {...txt}>
+        255.255.255.0
+      </text>
     </svg>
   );
 }
@@ -584,35 +685,9 @@ function VpnPanel({ n, slot }: { n: 1 | 2; slot: SlotFn }) {
 }
 
 function Vpn({ slot }: SceneProps) {
-  const site = (n: 1 | 2) => (
-    <div className={`flex items-center gap-2 ${n === 2 ? "flex-row-reverse text-right" : ""}`}>
-      <div className="flex flex-col items-center">
-        <span className="flex h-11 w-11 items-center justify-center rounded-full border-[3px] border-white bg-[#5b8fe0] text-white">
-          <Building2 className="h-6 w-6" />
-        </span>
-        <span className="text-[10.5px] font-black text-white">Branch office {n}</span>
-      </div>
-      <div className="flex flex-col items-center">
-        <Concentrator />
-        <span className="text-[10.5px] font-black text-white">VPN concentrator {n}</span>
-      </div>
-      <div className="text-[10.5px] font-bold leading-tight text-white">
-        <div>LAN {n === 1 ? "192.168.1.0/24" : "192.168.2.0/24"}</div>
-        <div className="text-[#fff7d6]">WAN 198.51.100.{n === 1 ? "10" : "20"}/24</div>
-      </div>
-    </div>
-  );
   return (
     <div className="mt-2 space-y-2">
-      <div className="relative flex items-center justify-between overflow-hidden rounded-xl bg-[#77a7f0] px-4 py-2">
-        {site(1)}
-        <div className="absolute left-1/2 top-1/2 h-[3px] w-[150px] -translate-x-1/2 -translate-y-1/2 bg-[#c0242f]" />
-        <div className="relative flex flex-col items-center rounded-full bg-white/90 px-4 py-1.5">
-          <Cloud className="h-5 w-5 text-[#5b8fe0]" />
-          <span className="text-[10.5px] font-black text-[#c0242f]">Internet</span>
-        </div>
-        {site(2)}
-      </div>
+      <VpnPicture />
       <div className="grid grid-cols-2 gap-2">
         <VpnPanel n={1} slot={slot} />
         <VpnPanel n={2} slot={slot} />
@@ -933,6 +1008,122 @@ function Resilience({ slot }: SceneProps) {
       {at("P7u1", 84, 361)}
       {at("P7u2", 300, 361)}
       {at("P7g1", 516, 361)}
+    </div>
+  );
+}
+
+/* ================================================================ 8. possible question */
+
+const TI_ROWS = [
+  ["185.10.20.5", "SSH", "High", "High"],
+  ["192.168.10.8", "HTTP", "Medium", "High"],
+  ["172.16.5.20", "FTP", "Low", "Medium"],
+];
+const LOG_ROWS = [
+  ["185.10.20.5", "SSH", "High", "150"],
+  ["192.168.10.8", "HTTP", "High", "120"],
+  ["172.16.5.20", "FTP", "Low", "8"],
+];
+
+function InfoTable({ title, icon, rows }: { title: string; icon: React.ReactNode; rows: string[][] }) {
+  return (
+    <div className="overflow-hidden rounded-md border border-[#9db3d6]">
+      <div className="flex items-center gap-2 bg-[#15305e] px-2.5 py-1.5 text-[13px] font-bold text-white">
+        <span className="flex h-6 w-6 items-center justify-center rounded-full bg-white text-[#15305e]">{icon}</span>
+        {title}
+      </div>
+      <table className="w-full border-collapse text-center text-[11.5px]">
+        <thead>
+          <tr className="bg-[#dce7f6] text-[#0f2346]">
+            {["Source IP", "Service", "Confidence", "Frequency"].map((h) => (
+              <th key={h} className="border border-[#b7c7e3] px-1 py-1 font-bold">
+                {h}
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((r) => (
+            <tr key={r[0]} className="bg-white">
+              {r.map((c, i) => (
+                <td key={i} className={`border border-[#c9d5ea] px-1 py-1 text-slate-800 ${i === 0 ? "text-left" : ""}`}>
+                  {c}
+                </td>
+              ))}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+function Threat({ slot }: SceneProps) {
+  const cmd = (qid: string) => slot(qid, { w: 132, variant: "dark", placeholder: "Select command" });
+  const P = () => <span className="text-emerald-400">analyst@health-center:~$</span>;
+  const Note = ({ children }: { children: React.ReactNode }) => <div className="mt-1 text-slate-500"># {children}</div>;
+  return (
+    <div className="mt-2 space-y-2">
+      <div className="grid grid-cols-2 gap-2">
+        <InfoTable title="Threat Intelligence" icon={<Globe className="h-4 w-4" />} rows={TI_ROWS} />
+        <InfoTable title="Health Center Server – Last 30 Days" icon={<Server className="h-4 w-4" />} rows={LOG_ROWS} />
+      </div>
+
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-1 rounded-md border border-[#9db3d6] bg-[#eef3fb] px-2.5 py-1.5">
+        <span className="text-[12px] font-bold text-[#15305e]">1. Which source IP must be blocked?</span>
+        {slot("P8ip", { variant: "radio-row" })}
+      </div>
+
+      <div className="overflow-hidden rounded-md border-2 border-[#15305e]">
+        <div className="flex items-center gap-2 bg-[#15305e] px-2.5 py-1 text-[12px] font-bold text-white">
+          2. Health Center Server — terminal <span className="font-normal text-slate-300">(complete each command)</span>
+        </div>
+        <div className="bg-black px-3 py-2 font-mono text-[11.5px] leading-[1.7] text-slate-100">
+          <div>
+            <P /> help
+          </div>
+          <div className="grid grid-cols-[120px_1fr] pl-4 text-slate-300">
+            <span>netstat</span>
+            <span>show network connections</span>
+            <span>grep</span>
+            <span>search text for a pattern</span>
+            <span>chmod</span>
+            <span>change file permissions</span>
+            <span>systemctl stop</span>
+            <span>stop a running service</span>
+            <span>iptables</span>
+            <span>add host firewall rules</span>
+          </div>
+          <Note>see the open connections to the server</Note>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <P /> {cmd("P8c1")} <span>-tunap</span>
+          </div>
+          <Note>search the SSH log for the suspicious source IP</Note>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <P /> {cmd("P8c2")} <span>&quot;&lt;source IP&gt;&quot; /var/log/auth.log</span>
+          </div>
+          <Note>block the attacker at the host firewall</Note>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <P /> {cmd("P8c3")} <span>-A INPUT -s</span> {slot("P8bip", { w: 116, variant: "dark", placeholder: "Select IP" })} <span>-j</span>
+            {slot("P8act", { w: 82, variant: "dark", placeholder: "Select" })}
+          </div>
+          <Note>stop the insecure FTP service</Note>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <P /> {cmd("P8c4")} <span>vsftpd</span>
+          </div>
+        </div>
+      </div>
+
+      <div className="rounded-md border border-[#9db3d6] bg-[#eef3fb] px-2.5 py-1.5">
+        <div className="text-[12px] font-bold text-[#15305e]">
+          3. Select the TWO insecure ports that should be closed on the server: <span className="font-normal text-slate-500">(select two)</span>
+        </div>
+        <div className="mt-1 flex flex-wrap gap-x-5 gap-y-1">
+          {["21", "22", "23", "25", "443", "500"].map((n) => (
+            <span key={n}>{slot(`P8p${n}`, { variant: "check", label: n, className: "font-mono text-[13px] font-bold text-slate-700" })}</span>
+          ))}
+        </div>
+      </div>
     </div>
   );
 }

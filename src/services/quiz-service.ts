@@ -198,14 +198,9 @@ export async function submitQuizResult(quizId: string, userId: string, result: Q
     return;
   }
 
+  // one write, no read first: quicker on a weak connection, and it creates the doc if needed
   const userRef = doc(db, `users/${userId}/quizzes/${quizId}`);
-  const snap = await getDoc(userRef);
-
-  if (!snap.exists()) {
-    await setDoc(userRef, { status: "Completed", results: [normalizedResult] });
-  } else {
-    await updateDoc(userRef, { status: "Completed", results: arrayUnion(normalizedResult) });
-  }
+  await setDoc(userRef, { status: "Completed", results: arrayUnion(normalizedResult) }, { merge: true });
 }
 
 export async function getAllResultsForQuiz(quizId: string): Promise<QuizResult[]> {
@@ -447,5 +442,6 @@ export async function saveQuizProgress(
 
 export async function finalizeQuizAttempt(quizId: string, uid: string): Promise<void> {
   const ref = doc(db, "quizzes", quizId, "sessions", uid);
-  await updateDoc(ref, { submittedAt: Date.now(), lastSavedAt: Date.now() });
+  // merge: works even when no session was opened (e.g. the quiz link was opened directly)
+  await setDoc(ref, { submittedAt: Date.now(), lastSavedAt: Date.now() }, { merge: true });
 }

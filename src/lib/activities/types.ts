@@ -283,7 +283,7 @@ export type Section = {
   /** option lists for "dd" questions */
   lists?: Record<string, { id: string; text: string; means?: string }[]>;
   /** the drawing that holds the "dd" boxes of an exam-style question */
-  scene?: "attacks" | "infection" | "vpn" | "cloud" | "resilience" | "webarch" | "darkweb";
+  scene?: "attacks" | "infection" | "vpn" | "cloud" | "resilience" | "webarch" | "darkweb" | "threat";
   questions: Question[];
 };
 

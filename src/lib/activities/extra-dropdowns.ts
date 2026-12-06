@@ -207,7 +207,7 @@ const cloud: Section = {
 /* ======================================================================= 5. VPN */
 
 const vpnSide = (n: 1 | 2) => {
-  const peer = n === 1 ? "198.51.100.20" : "198.51.100.10";
+  const peer = n === 1 ? "5.5.5.20" : "5.5.5.10";
   const local = n === 1 ? "192.168.1.0/24" : "192.168.2.0/24";
   const remote = n === 1 ? "192.168.2.0/24" : "192.168.1.0/24";
   const c = `Concentrator ${n}`;
@@ -246,13 +246,13 @@ const vpn: Section = {
   intro:
     "A systems administrator is configuring a site-to-site VPN between two branch offices. Some of the settings have already been configured correctly. Requirements: • Most secure algorithms should be selected • All traffic should be encrypted over the VPN • A secret password will be used to authenticate the two VPN concentrators. INSTRUCTIONS: Configure the appropriate settings on the two VPN concentrators.",
   lists: {
-    peer: opts(["198.51.100.10", "Concentrator 1's own address"], ["198.51.100.20", "Concentrator 2's own address"], ["192.168.1.0/24", "a LAN, not a peer address"], ["192.168.2.0/24", "a LAN, not a peer address"]),
+    peer: opts(["5.5.5.10", "Concentrator 1's own address"], ["5.5.5.20", "Concentrator 2's own address"], ["192.168.1.0/24", "a LAN, not a peer address"], ["192.168.2.0/24", "a LAN, not a peer address"]),
     auth: opts(["PKI", "authenticates with certificates from a CA — not a shared password"], ["PSK", "pre-shared key — a secret password both sides know"], ["RADIUS", "a central login server for users, not a shared secret between two concentrators"]),
     enc1: opts("AES256", ["ECC secp160r1", "a tiny 160-bit curve — weak, and ECC is not a bulk cipher"], ["3DES", "outdated and slow"]),
     enc2: opts(["3DES", "outdated and slow"], "AES256", ["BLOWFISH", "old 64-bit block cipher"]),
     hash: opts("SHA256", ["MD5", "broken"], ["SHA1", "broken"]),
     proto: opts(["ESP", "encrypts and protects the packets"], ["AH", "only integrity — the data is NOT encrypted"]),
-    net: opts(["192.168.1.0/24", "the LAN of Branch office 1"], ["192.168.2.0/24", "the LAN of Branch office 2"], ["198.51.100.0/24", "the Internet link between the concentrators"], ["255.255.255.0", "a subnet mask, not a network"]),
+    net: opts(["192.168.1.0/24", "the LAN of Branch office 1"], ["192.168.2.0/24", "the LAN of Branch office 2"], ["5.5.5.0/24", "the Internet link between the concentrators"], ["255.255.255.0", "a subnet mask, not a network"]),
   },
   questions: [...vpnSide(1), ...vpnSide(2)],
 };
@@ -357,9 +357,62 @@ const resilience: Section = {
   ],
 };
 
+/* ======================================================================= 8. possible question */
+
+/** a port checkbox ("select two"): ticked = insecure, close it */
+const port = (n: string, insecure: boolean, explain: string) =>
+  dd(`P8p${n}`, "tick", n, insecure ? "Ticked" : "Not ticked", explain, { check: true });
+
+const threat: Section = {
+  id: "P8",
+  page: 5,
+  scene: "threat",
+  title: "8. Possible Question",
+  hint: "(rebuilt from what students remember of the exam)",
+  intro:
+    "You are a security analyst at a healthcare organization. Your organization uses a threat intelligence feed and maintains server logs to monitor for malicious activity. Use the information below and the server's terminal (type help to list the commands) to respond.",
+  lists: {
+    ip: opts(
+      ["185.10.20.5", "High confidence in the feed AND in the logs, 150 SSH hits — the real attacker"],
+      ["192.168.10.8", "only Medium confidence in the threat feed, and it is an internal (private) address — investigate, don't block first"],
+      ["172.16.5.20", "Low confidence and only 8 hits — not a priority"],
+    ),
+    cmd: opts(
+      ["netstat", "shows the network connections"],
+      ["grep", "searches text (e.g. a log file) for a pattern"],
+      ["chmod", "changes file permissions — it doesn't find or block anything"],
+      ["systemctl stop", "stops a running service"],
+      ["iptables", "adds host firewall rules"],
+    ),
+    act: opts(["DROP", "silently discards the packets"], ["ACCEPT", "lets the traffic in — the opposite of blocking"], ["LOG", "only writes a log line, the traffic still gets in"]),
+    tick: opts(["Ticked", "marked as insecure"], ["Not ticked", "left open"]),
+  },
+  questions: [
+    dd(
+      "P8ip",
+      "ip",
+      "Source IP to block",
+      "185.10.20.5",
+      "Look for the IP that is HIGH confidence in the threat feed AND seen a lot in our own logs: 185.10.20.5 (SSH, High/High, 150 hits in 30 days — an SSH brute-force). It is also the only public address; the other two are private.",
+    ),
+    dd("P8c1", "cmd", "Step 1 · see the connections", "netstat", "netstat lists the open network connections — you see the SSH sessions from the attacker."),
+    dd("P8c2", "cmd", "Step 2 · search the log", "grep", "grep searches the SSH log (/var/log/auth.log) for the attacker's IP to confirm the failed logins."),
+    dd("P8c3", "cmd", "Step 3 · firewall command", "iptables", "iptables adds a host firewall rule — this is how you block the source IP."),
+    dd("P8bip", "ip", "Step 3 · source (-s)", "185.10.20.5", "-s is the source to block: the attacker 185.10.20.5."),
+    dd("P8act", "act", "Step 3 · action (-j)", "DROP", "-j DROP discards every packet from that source. ACCEPT would let it in; LOG only records it."),
+    dd("P8c4", "cmd", "Step 4 · stop the service", "systemctl stop", "systemctl stop vsftpd stops the FTP service — FTP sends logins in clear text. chmod only changes file permissions."),
+    port("21", true, "21 = FTP: user names, passwords and files in clear text — insecure (use SFTP 22 / FTPS)."),
+    port("22", false, "22 = SSH: encrypted — a secure protocol (the attack on it is stopped by blocking the IP, not by closing SSH)."),
+    port("23", true, "23 = Telnet: the whole session, passwords included, in clear text — insecure (use SSH 22)."),
+    port("25", false, "25 = SMTP: mail transfer between servers, normally protected with STARTTLS — not one of the two to close here."),
+    port("443", false, "443 = HTTPS: encrypted web traffic — secure."),
+    port("500", false, "500 = IKE (IPsec VPN key exchange) — a secure protocol."),
+  ],
+};
+
 export const dropdownQuestions: ActivityDefinition = {
   id: "x-dropdown-pbq",
-  version: 1,
+  version: 2,
   title: "Drop Down Questions Activity",
   lessons: [],
   extra: true,
@@ -368,6 +421,6 @@ export const dropdownQuestions: ActivityDefinition = {
   label: "Exam practice · PBQs",
   durationMin: 45,
   mode: "Work alone",
-  summary: "Seven exam-style performance-based questions: attacks, web architecture, a malware investigation, cloud design, a site-to-site VPN, leaked passwords and a five-nines data center.",
-  sections: [attacks, infection, webarch, cloud, vpn, darkweb, resilience],
+  summary: "Seven real performance-based questions from previous final exams: attacks, web architecture, a malware investigation, cloud design, a site-to-site VPN, leaked passwords and a five-nines data center, plus a possible exam question on threat intelligence.",
+  sections: [attacks, infection, webarch, cloud, vpn, darkweb, resilience, threat],
 };

@@ -14,6 +14,7 @@ import { Progress } from "@/components/ui/progress";
 import { cn } from "@/lib/utils";
 import { getQuizForUser, getQuiz, submitQuizResult } from "@/services/quiz-service";
 import { Badge } from "@/components/ui/badge";
+import { useToast } from "@/hooks/use-toast";
 import {
   startOrResumeActiveSession,
   saveQuizProgress,
@@ -23,6 +24,7 @@ import {
 export function QuizDisplay({ quiz: initialQuiz, isPractice }: { quiz: Quiz; isPractice: boolean }) {
   const router = useRouter();
   const { user, role } = useAuth();
+  const { toast } = useToast();
 
   const [quiz, setQuiz] = useState<Quiz | null>(null);
   const [loading, setLoading] = useState(true);
@@ -71,6 +73,12 @@ export function QuizDisplay({ quiz: initialQuiz, isPractice }: { quiz: Quiz; isP
 
   // suppress warnings/locks while finishing (Exit/Submit)
   const [suppressGuards, setSuppressGuards] = useState<boolean>(false);
+  // the same flag, readable at once inside event handlers (state updates arrive a render later)
+  const suppressRef = useRef(false);
+  // submitting: one submit at a time; the result is saved only once even if the student retries
+  const [submitting, setSubmitting] = useState(false);
+  const submittingRef = useRef(false);
+  const resultSavedRef = useRef(false);
   const antiCheatLive = antiCheatActive && !suppressGuards;
 
   const isTimedLock = lockedUntil !== null && lockedUntil > nowTs;
@@ -176,6 +184,8 @@ export function QuizDisplay({ quiz: initialQuiz, isPractice }: { quiz: Quiz; isP
     };
 
     const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      // after Submit / Exit the page may leave freely (a "Leave site?" box here kept students on the quiz)
+      if (suppressRef.current) return;
       e.preventDefault();
       e.returnValue = "";
     };
@@ -315,6 +325,9 @@ export function QuizDisplay({ quiz: initialQuiz, isPractice }: { quiz: Quiz; isP
   }, []);
 
   const finalizeWithNoGuards = async (fn: () => Promise<void>) => {
+    suppressRef.current = true;
+    pendingSwitchLockRef.current = false;
+    setLockedUntil(null);
     setSuppressGuards(true);
     await exitFullscreen();
     await fn();
@@ -420,15 +433,60 @@ export function QuizDisplay({ quiz: initialQuiz, isPractice }: { quiz: Quiz; isP
           onTimeUpdate={setTimeLeft}
           onAnswerChange={queueSave}
           onSubmitFinalize={async (result) => {
-            if (!user) return;
-            await finalizeWithNoGuards(async () => {
-              await submitQuizResult(quiz.id, user.uid, result);
-              if (!isPractice) await finalizeQuizAttempt(quiz.id, user.uid);
-              router.replace(`/quiz/${quiz.id}/results?practice=${isPractice}`);
-            });
+            if (!user || submittingRef.current) return;
+            submittingRef.current = true;
+            setSubmitting(true);
+            // no autosave after the attempt is handed in
+            if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
+            saveTimerRef.current = null;
+            pendingRef.current = null;
+            const resultsUrl = `/quiz/${quiz.id}/results?practice=${isPractice}`;
+            try {
+              await finalizeWithNoGuards(async () => {
+                if (!resultSavedRef.current) {
+                  await submitQuizResult(quiz.id, user.uid, result);
+                  resultSavedRef.current = true;
+                }
+                // closing the in-progress session must never keep the student from their result
+                if (!isPractice) {
+                  try {
+                    await finalizeQuizAttempt(quiz.id, user.uid);
+                  } catch (e) {
+                    console.warn("finalizeQuizAttempt failed:", e);
+                  }
+                }
+              });
+            } catch (e) {
+              console.error("submitQuizResult failed:", e);
+              suppressRef.current = false;
+              setSuppressGuards(false);
+              submittingRef.current = false;
+              setSubmitting(false);
+              toast({
+                variant: "destructive",
+                title: "Your answers were not sent",
+                description: "Check your internet connection, then press Submit again. Your answers are kept.",
+              });
+              throw e;
+            }
+            router.replace(resultsUrl);
+            // if the in-app navigation does not happen (e.g. the site was updated while the quiz
+            // was open), load the results page directly
+            setTimeout(() => {
+              if (window.location.pathname === `/quiz/${quiz.id}`) window.location.assign(resultsUrl);
+            }, 3000);
           }}
         />
       </main>
+
+      {submitting && (
+        <div className="fixed inset-0 z-40 flex items-center justify-center bg-background/80 p-4 backdrop-blur-sm">
+          <div className="flex items-center gap-3 rounded-xl border bg-card px-5 py-4 shadow-xl">
+            <Loader2 className="h-5 w-5 animate-spin text-primary" />
+            <p className="font-medium">Submitting your answers…</p>
+          </div>
+        </div>
+      )}
 
       {antiCheatLive && requireFocusMode && !isFullscreen && !isTimedLock && (
         <div className="fixed inset-0 z-30 bg-background/90 backdrop-blur-sm flex items-center justify-center p-4">

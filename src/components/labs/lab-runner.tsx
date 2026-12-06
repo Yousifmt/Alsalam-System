@@ -167,10 +167,17 @@ export function LabRunner({ lab }: { lab: LabDefinition }) {
     let alive = true;
     (async () => {
       let p: LabProgress | null = null;
-      try {
-        p = isAdmin ? null : await getLabProgress(lab.id, user.uid);
-      } catch (e) {
-        console.error("Failed to load lab progress", e);
+      // a failed read must not start an empty lab: its first save would wipe the saved progress.
+      // Keep trying (weak Wi-Fi) until the saved progress — or "none yet" — is known.
+      for (let tries = 0; ; tries++) {
+        try {
+          p = isAdmin ? null : await getLabProgress(lab.id, user.uid);
+          break;
+        } catch (e) {
+          console.error("Failed to load lab progress, retrying", e);
+          await new Promise((r) => setTimeout(r, Math.min(10_000, 1_500 * (tries + 1))));
+          if (!alive) return;
+        }
       }
       if (!alive) return;
       const fresh: LabProgress = isCurrent(lab, p) ? p : makeFresh();

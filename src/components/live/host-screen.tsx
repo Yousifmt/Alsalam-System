@@ -188,13 +188,24 @@ export function HostScreen({ gameId }: { gameId: string }) {
   useEffect(() => {
     if (!game || !set || preview || status !== "intro" || introDone.current === cur) return;
     const i = cur;
-    const t = setTimeout(() => {
-      introDone.current = i;
+    let retry: ReturnType<typeof setTimeout> | undefined;
+    // weak Wi-Fi: if the question could not be opened, try again (never leave the class on "get ready")
+    const open = (tries: number) => {
       // already opened from another host screen? then leave it (keeps the first start time)
       if (statusRef.current !== "intro") return;
-      openQuestion(game.id, set, i).catch((e) => console.error(e));
+      openQuestion(game.id, set, i).catch((e) => {
+        console.error(e);
+        if (tries < 30) retry = setTimeout(() => open(tries + 1), 1500);
+      });
+    };
+    const t = setTimeout(() => {
+      introDone.current = i;
+      open(0);
     }, INTRO_MS - SEND_EARLY_MS);
-    return () => clearTimeout(t);
+    return () => {
+      clearTimeout(t);
+      clearTimeout(retry);
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [status, cur, set]);
 
@@ -255,6 +266,7 @@ export function HostScreen({ gameId }: { gameId: string }) {
   const primary = useCallback(() => {
     if (!game || !set || busy) return;
     if (status === "lobby" && players.length > 0) return act(() => startIntro(game.id, set, 0));
+    if (status === "intro") return act(() => openQuestion(game.id, set, cur)); // Space/Enter: open it now
     if (status === "question") return act(doReveal);
     if (status === "reveal") return act(() => (cur < game.total - 1 ? showLeaderboard(game.id) : showPodium(game.id, players)));
     if (status === "leaderboard") return act(() => startIntro(game.id, set, cur + 1));
