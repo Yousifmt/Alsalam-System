@@ -43,7 +43,14 @@ service cloud.firestore {
       allow list: if isAdmin();
 
       // Accounts are created by the center (admin), never by the student.
-      allow create: if isAdmin();
+      // Staff may create their OWN admin profile on /admin-signup, only with the admin code
+      // (the same code as in src/app/api/auth/admin-signup/route.ts — change both together).
+      allow create: if isAdmin()
+        || (isSelf(uid)
+            && request.resource.data.keys().hasOnly(['uid', 'email', 'name', 'role', 'adminCode', 'createdAt', 'createdBy'])
+            && request.resource.data.uid == uid
+            && request.resource.data.role == 'admin'
+            && request.resource.data.adminCode == 'sy0-701-admin');
 
       // Students may edit their own profile (e.g. course choice) but not admin-only fields.
       allow update: if isAdmin()

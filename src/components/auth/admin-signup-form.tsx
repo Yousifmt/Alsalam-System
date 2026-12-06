@@ -2,19 +2,32 @@
 
 import { useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
-import { getAuth, signInWithEmailAndPassword } from "firebase/auth";
+import { createUserWithEmailAndPassword, deleteUser, getAuth, updateProfile } from "firebase/auth";
+import { deleteField, doc, serverTimestamp, setDoc, updateDoc } from "firebase/firestore";
 import { Eye, EyeOff, KeyRound, Loader2 } from "lucide-react";
 
 import { Label } from "@/components/ui/label";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
-import { app } from "@/lib/firebase";
+import { app, db } from "@/lib/firebase";
 import { markActivity } from "@/lib/session";
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-const stripBidi = (s: string) => s.replace(/[‎‏‪-‮⁦-⁩]/g, "");
+const stripBidi = (s: string) => s.replace(/[\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, "");
 
-/** Create an admin account. The admin code is checked on the server (never in the browser). */
+const AUTH_ERRORS: Record<string, string> = {
+  "auth/email-already-in-use": "This email already has an account. Log in instead.",
+  "auth/invalid-email": "Invalid email address.",
+  "auth/weak-password": "Password must be at least 6 characters.",
+  "auth/operation-not-allowed": "Email sign-up is turned off in Firebase Authentication (Sign-in method → Email/Password).",
+  "auth/admin-restricted-operation": "Account creation is turned off in Firebase Authentication (Settings → User actions → Enable create).",
+  "auth/network-request-failed": "No connection. Check your internet and try again.",
+};
+
+/**
+ * Create an admin account. The admin code is checked by the site's server (it is never in the
+ * browser), and again by the Firestore rules when the admin profile is written.
+ */
 export function AdminSignupForm() {
   const router = useRouter();
   const [name, setName] = useState("");
@@ -36,24 +49,52 @@ export function AdminSignupForm() {
     if (!code.trim()) return setError("Please enter the admin code.");
 
     setLoading(true);
+    const auth = getAuth(app);
     try {
+      // 1) the code
       const res = await fetch("/api/auth/admin-signup", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name: name.trim(), email: emailClean, password: password.trim(), code }),
+        body: JSON.stringify({ code }),
       });
-      const data = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string };
-      if (!res.ok || !data.ok) {
-        setError(data.error ?? "Could not create the account. Please try again.");
+      const data = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string; code?: string };
+      if (!res.ok || !data.ok || !data.code) {
+        setError(data.error ?? "Could not check the admin code. Please try again.");
         return;
       }
-      // the account exists: log straight in
+
+      // 2) the login, then 3) the admin profile (the rules accept it only with the right code)
       markActivity();
-      await signInWithEmailAndPassword(getAuth(app), emailClean, password.trim());
+      const cred = await createUserWithEmailAndPassword(auth, emailClean, password.trim());
+      const profileRef = doc(db, "users", cred.user.uid);
+      try {
+        await setDoc(profileRef, {
+          uid: cred.user.uid,
+          email: emailClean,
+          name: name.trim().replace(/\s+/g, " "),
+          role: "admin",
+          adminCode: data.code,
+          createdAt: serverTimestamp(),
+          createdBy: "admin-signup",
+        });
+      } catch (err) {
+        // never leave a login without a profile behind
+        await deleteUser(cred.user).catch(() => {});
+        throw err;
+      }
+      // the code is not kept in the profile
+      await updateDoc(profileRef, { adminCode: deleteField() }).catch(() => {});
+      await updateProfile(cred.user, { displayName: name.trim() }).catch(() => {});
       router.push("/dashboard");
     } catch (err) {
       console.error(err);
-      setError("Could not create the account. Check your connection and try again.");
+      const c = (err as { code?: string })?.code ?? "";
+      setError(
+        AUTH_ERRORS[c] ??
+          (c === "permission-denied"
+            ? "The database refused the admin profile. Deploy the latest firestore.rules and try again."
+            : "Could not create the account. Please try again."),
+      );
     } finally {
       setLoading(false);
     }
