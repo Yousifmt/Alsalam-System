@@ -47,10 +47,22 @@ import {
   ClipboardList,
   ListChecks,
   CheckCircle2,
+  ArrowUpToLine,
+  ArrowDownToLine,
 } from "lucide-react";
 
-import dynamicImport from "next/dynamic";
-import type { DropResult } from "@hello-pangea/dnd";
+import {
+  closestCenter,
+  DndContext,
+  KeyboardSensor,
+  PointerSensor,
+  useSensor,
+  useSensors,
+  type DragEndEvent,
+} from "@dnd-kit/core";
+import { arrayMove, rectSortingStrategy, SortableContext, sortableKeyboardCoordinates, useSortable } from "@dnd-kit/sortable";
+import { CSS } from "@dnd-kit/utilities";
+import { orderBetween, orderKey, renumber, sortByQuizOrder } from "@/lib/quiz-order";
 
 import type { Quiz, QuizAppeal, QuizResult } from "@/lib/types";
 import {
@@ -66,15 +78,12 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 
 import { groupByCourseTag as groupByCourseSafe, normalizeQuizCourse } from "@/utils/quizzes";
 
-/* DnD lazy imports */
-const DragDropContext = dynamicImport(() => import("@hello-pangea/dnd").then((m) => m.DragDropContext), { ssr: false });
-const Droppable = dynamicImport(() => import("@hello-pangea/dnd").then((m) => m.Droppable), { ssr: false });
-const Draggable = dynamicImport(() => import("@hello-pangea/dnd").then((m) => m.Draggable), { ssr: false });
 
 /* ────────────────────────────────────────────────────────────────
    Types / constants
@@ -167,6 +176,33 @@ function getAppealSummary(quiz: Quiz): {
     pendingCount,
     latestAppeal,
   };
+}
+
+/* ────────────────────────────────────────────────────────────────
+   Drag to reorder (admin): works in the grid, by mouse, touch or keyboard
+──────────────────────────────────────────────────────────────── */
+function SortableQuiz({ id, children }: { id: string; children: ReactNode }) {
+  const { attributes, listeners, setNodeRef, setActivatorNodeRef, transform, transition, isDragging } = useSortable({ id });
+  return (
+    <div
+      ref={setNodeRef}
+      style={{ transform: CSS.Translate.toString(transform), transition }}
+      className={`relative h-full ${isDragging ? "z-20 scale-[1.02] rounded-2xl opacity-90 shadow-2xl ring-2 ring-accent" : ""}`}
+    >
+      <button
+        ref={setActivatorNodeRef}
+        {...attributes}
+        {...listeners}
+        type="button"
+        className="absolute right-4 top-4 z-10 inline-flex h-7 w-7 cursor-grab touch-none items-center justify-center rounded-full bg-white/10 text-white/80 ring-1 ring-white/20 transition hover:bg-white/20 hover:text-white active:cursor-grabbing"
+        aria-label="Drag to reorder"
+        title="Drag to reorder"
+      >
+        <GripVertical className="h-4 w-4" />
+      </button>
+      {children}
+    </div>
+  );
 }
 
 /* ────────────────────────────────────────────────────────────────
@@ -319,8 +355,11 @@ function QuizzesPageInner() {
   const [adminAveragesLoading, setAdminAveragesLoading] = useState(false);
 
   const [loadingAction, setLoadingAction] = useState<string | null>(null);
-  const [savingOrder, setSavingOrder] = useState(false);
-  const [beforeDnD, setBeforeDnD] = useState<Quiz[] | null>(null);
+  const [savingOrder, setSavingOrder] = useState(0);
+  const sensors = useSensors(
+    useSensor(PointerSensor, { activationConstraint: { distance: 5 } }),
+    useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
+  );
 
   const [studentCourse, setStudentCourse] = useState<StudentCourseTag | null>(null);
 
@@ -447,12 +486,7 @@ function QuizzesPageInner() {
   /* ── Sorting & Grouping ───────────────────────────────────── */
 
   function sortQuizzes(arr: Quiz[]): Quiz[] {
-    return [...arr].sort((a: any, b: any) => {
-      const ao = typeof a?.order === "number" ? a.order : -1;
-      const bo = typeof b?.order === "number" ? b.order : -1;
-      if (ao !== bo) return ao - bo;
-      return (a.title || "").localeCompare(b.title || "");
-    });
+    return sortByQuizOrder(arr);
   }
 
   function groupByCourseTagSafeWrapper(arr: Quiz[]): Record<CourseTag, Quiz[]> {
@@ -522,45 +556,45 @@ function QuizzesPageInner() {
     return id.toUpperCase();
   }
 
-  async function onDragEnd(result: DropResult) {
-    if (!result.destination) return;
-    const { source, destination } = result;
-    if (source.droppableId !== destination.droppableId) return;
+  /**
+   * Move one quiz inside its section. Only the moved quiz is saved: it gets an
+   * order halfway between its new neighbours (the whole section is renumbered
+   * only in the rare case there is no gap left). The screen updates at once and
+   * goes back if the save fails.
+   */
+  async function moveQuiz(list: Quiz[], from: number, to: number) {
+    if (from === to || from < 0 || to < 0 || from >= list.length || to >= list.length) return;
+    const next = arrayMove(list, from, to);
+    const before = to > 0 ? orderKey(next[to - 1]) : undefined;
+    const after = to < next.length - 1 ? orderKey(next[to + 1]) : undefined;
+    const o = orderBetween(before, after);
+    const updates = o === null ? renumber(next) : [{ id: next[to].id, order: o }];
 
-    const map = buildAdminDroppableMap(adminQuizzes);
-    const srcId = source.droppableId;
+    const newOrder = new Map(updates.map((u) => [u.id, u.order]));
+    const oldOrder = new Map(list.filter((q) => newOrder.has(q.id)).map((q) => [q.id, q.order]));
+    const apply = (m: Map<string, unknown>) =>
+      setQuizzes((prev) => prev.map((q) => (m.has(q.id) ? ({ ...q, order: m.get(q.id) } as Quiz) : q)));
 
-    const list = [...(map[srcId] ?? [])];
-    const [moved] = list.splice(source.index, 1);
-    list.splice(destination.index, 0, moved);
-    map[srcId] = list;
-
-    const order = droppableOrderForAdmin();
-    const visibleCombined = order.flatMap((id) => map[id] ?? []);
-    const visibleIds = new Set(visibleCombined.map((q) => q.id));
-    const others = quizzes.filter((q) => !visibleIds.has(q.id));
-    const next = [...visibleCombined, ...others];
-
-    setBeforeDnD(quizzes);
-    setQuizzes(next);
-
-    const pairs = next.map((q, i) => ({ id: q.id, order: (i + 1) * 1000 }));
+    apply(newOrder);
+    setSavingOrder((n) => n + 1);
     try {
-      setSavingOrder(true);
-      await saveQuizOrder(pairs);
-      setQuizzes((prev) =>
-        prev.map((q) => {
-          const p = pairs.find((x) => x.id === q.id);
-          return p ? ({ ...q, order: p.order } as Quiz) : q;
-        }),
-      );
+      if (updates.length === 1) await updateQuizFields(updates[0].id, { order: updates[0].order });
+      else await saveQuizOrder(updates);
     } catch (e) {
       console.error("Failed to save order:", e);
-      if (beforeDnD) setQuizzes(beforeDnD);
+      apply(oldOrder);
+      alert("Couldn't save the new order. Please try again.");
     } finally {
-      setSavingOrder(false);
-      setBeforeDnD(null);
+      setSavingOrder((n) => n - 1);
     }
+  }
+
+  function onSectionDragEnd(list: Quiz[], e: DragEndEvent) {
+    const { active, over } = e;
+    if (!over || active.id === over.id) return;
+    const from = list.findIndex((q) => q.id === active.id);
+    const to = list.findIndex((q) => q.id === over.id);
+    void moveQuiz(list, from, to);
   }
 
   /* ── Course flows ─────────────────────────────────────────── */
@@ -756,7 +790,17 @@ function QuizzesPageInner() {
     }
   }
 
-  function AdminQuizCard({ quiz, average }: { quiz: Quiz; average: number | null | undefined }) {
+  function AdminQuizCard({
+    quiz,
+    average,
+    onTop,
+    onBottom,
+  }: {
+    quiz: Quiz;
+    average: number | null | undefined;
+    onTop?: () => void;
+    onBottom?: () => void;
+  }) {
     const isActionLoading = (action: string) => loadingAction === `${action}-${quiz.id}`;
     const archived = isArchived(quiz);
     const course = courseOf(quiz);
@@ -780,6 +824,19 @@ function QuizzesPageInner() {
                 </button>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end" side="bottom">
+                {onTop && (
+                  <DropdownMenuItem onClick={onTop} className="cursor-pointer">
+                    <ArrowUpToLine className="mr-2 h-4 w-4" />
+                    Move to top
+                  </DropdownMenuItem>
+                )}
+                {onBottom && (
+                  <DropdownMenuItem onClick={onBottom} className="cursor-pointer">
+                    <ArrowDownToLine className="mr-2 h-4 w-4" />
+                    Move to bottom
+                  </DropdownMenuItem>
+                )}
+                {(onTop || onBottom) && <DropdownMenuSeparator />}
                 {archived ? (
                   <DropdownMenuItem onClick={() => handleUnarchive(quiz.id)} className="cursor-pointer">
                     <ArchiveRestore className="mr-2 h-4 w-4" />
@@ -1136,56 +1193,50 @@ function QuizzesPageInner() {
           ))}
         </Grid>
       ) : roleIsAdmin ? (
-        <DragDropContext onDragEnd={onDragEnd}>
-          {(() => {
-            const map = buildAdminDroppableMap(adminQuizzes);
-            const order = droppableOrderForAdmin();
+        (() => {
+          const map = buildAdminDroppableMap(adminQuizzes);
+          const order = droppableOrderForAdmin();
 
-            return (
-              <div className="space-y-2">
-                {order.map((dropId) => {
-                  const list = map[dropId] ?? [];
-                  if (list.length === 0) return null;
+          return (
+            <div className="space-y-2">
+              <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                <GripVertical className="h-3.5 w-3.5" />
+                Drag a quiz by its handle to move it, or use its ⋮ menu → Move to top / bottom. New quizzes appear first.
+                {savingOrder > 0 && (
+                  <span className="ml-1 inline-flex items-center gap-1 font-medium text-foreground">
+                    <Loader2 className="h-3 w-3 animate-spin" /> Saving order…
+                  </span>
+                )}
+              </p>
+              {order.map((dropId) => {
+                const list = map[dropId] ?? [];
+                if (list.length === 0) return null;
 
-                  return (
-                    <div key={dropId} className="w-full">
-                      <SectionDivider label={labelForDroppable(dropId)} />
-                      <Droppable droppableId={dropId} direction="vertical">
-                        {(provided) => (
-                          <div
-                            ref={provided.innerRef}
-                            {...provided.droppableProps}
-                            className="grid gap-6 md:grid-cols-2 xl:grid-cols-3"
-                          >
-                            {list.map((quiz, index) => (
-                              <Draggable key={quiz.id} draggableId={quiz.id} index={index} isDragDisabled={savingOrder}>
-                                {(drag) => (
-                                  <div ref={drag.innerRef} {...drag.draggableProps} className="relative">
-                                    <button
-                                      {...drag.dragHandleProps}
-                                      className="absolute right-4 top-4 z-10 inline-flex h-7 w-7 cursor-grab items-center justify-center rounded-full bg-white/10 text-white/80 ring-1 ring-white/20 transition hover:bg-white/20 hover:text-white active:cursor-grabbing"
-                                      aria-label="Drag to reorder"
-                                      title="Drag to reorder"
-                                      disabled={savingOrder}
-                                    >
-                                      <GripVertical className="h-4 w-4" />
-                                    </button>
-                                    <AdminQuizCard quiz={quiz} average={averageScores[quiz.id]} />
-                                  </div>
-                                )}
-                              </Draggable>
-                            ))}
-                            {provided.placeholder}
-                          </div>
-                        )}
-                      </Droppable>
-                    </div>
-                  );
-                })}
-              </div>
-            );
-          })()}
-        </DragDropContext>
+                return (
+                  <div key={dropId} className="w-full">
+                    <SectionDivider label={labelForDroppable(dropId)} />
+                    <DndContext id={`quizzes-${dropId}`} sensors={sensors} collisionDetection={closestCenter} onDragEnd={(e) => onSectionDragEnd(list, e)}>
+                      <SortableContext items={list.map((q) => q.id)} strategy={rectSortingStrategy}>
+                        <div className="grid gap-6 md:grid-cols-2 xl:grid-cols-3">
+                          {list.map((quiz, index) => (
+                            <SortableQuiz key={quiz.id} id={quiz.id}>
+                              <AdminQuizCard
+                                quiz={quiz}
+                                average={averageScores[quiz.id]}
+                                onTop={index > 0 ? () => void moveQuiz(list, index, 0) : undefined}
+                                onBottom={index < list.length - 1 ? () => void moveQuiz(list, index, list.length - 1) : undefined}
+                              />
+                            </SortableQuiz>
+                          ))}
+                        </div>
+                      </SortableContext>
+                    </DndContext>
+                  </div>
+                );
+              })}
+            </div>
+          );
+        })()
       ) : !showInitialChooser && studentQuizzes.length > 0 ? (
         (() => {
           if (studentCourse === "a+") {

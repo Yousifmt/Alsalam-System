@@ -1,4 +1,5 @@
 import { db } from "@/lib/firebase";
+import { newQuizOrder, sortByQuizOrder } from "@/lib/quiz-order";
 import {
   collection,
   doc,
@@ -76,7 +77,7 @@ export async function createQuiz(quizData: Omit<Quiz, "id">): Promise<string> {
     order:
       typeof (quizData as any)?.order === "number"
         ? (quizData as any).order
-        : Date.now(),
+        : newQuizOrder(), // shown first
   };
 
   const ref = await addDoc(quizzesCollection, payload);
@@ -109,12 +110,7 @@ export async function getQuizzes(): Promise<Quiz[]> {
   const snap = await getDocs(quizzesCollection);
   const list = snap.docs.map((d) => toQuiz(d.id, d.data()));
 
-  return list.sort((a: any, b: any) => {
-    const ao = typeof a.order === "number" ? a.order : 1e9;
-    const bo = typeof b.order === "number" ? b.order : 1e9;
-    if (ao !== bo) return ao - bo;
-    return a.title.localeCompare(b.title);
-  });
+  return sortByQuizOrder(list);
 }
 
 export async function getQuizzesForSearch(): Promise<Quiz[]> {
