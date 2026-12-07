@@ -50,6 +50,18 @@ body {
     --sidebar-ring: 35 91% 53%;
     --dark-blue: 210 100% 15%;
   }
+  /* Final Revision: a softer, lighter dark mode than the rest of the site */
+  .dark .rev-soft {
+    --background: 228 24% 15%;
+    --foreground: 225 30% 95%;
+    --card: 228 22% 20%;
+    --card-foreground: 225 30% 95%;
+    --muted: 228 18% 26%;
+    --muted-foreground: 226 16% 74%;
+    --border: 228 16% 30%;
+    --input: 228 16% 30%;
+  }
+
   .dark {
     --background: 230 40% 10%;
     --foreground: 228 30% 90%;

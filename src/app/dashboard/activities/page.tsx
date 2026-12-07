@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import { Check, Clock, ClipboardPen, Download, Eye, ListChecks, Loader2, Lock, Play, RotateCcw, Sparkles, Trophy } from "lucide-react";
+import { Check, Clock, ClipboardPen, Download, Eye, ListChecks, Loader2, Lock, Play, RotateCcw, Sparkles, Target, Trophy } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { PageHeader } from "@/components/dashboard/page-header";
@@ -15,6 +15,7 @@ import { ACTIVITIES, activityLabel, chapterRows, EXTRA_ACTIVITIES, isCurrentActi
 import { answeredCount, maxScore, questionCount } from "@/lib/activities/grading";
 import type { ActivityProgress, Answers } from "@/lib/activities/types";
 import { getMyActivities, getMyActivityDrafts } from "@/services/activity-service";
+import { getRevisionCard, type RevisionCard } from "@/services/revision-summary";
 
 const pctOf = (a: number, b: number) => (b ? Math.round((a / b) * 100) : 0);
 
@@ -45,6 +46,14 @@ export default function ActivitiesPage() {
   const [mine, setMine] = useState<Record<string, ActivityProgress>>({});
   const [started, setStarted] = useState<Record<string, InProgress>>({});
   const [loading, setLoading] = useState(true);
+  const [revision, setRevision] = useState<RevisionCard | null>(null);
+
+  useEffect(() => {
+    if (!user) return;
+    getRevisionCard(user.uid)
+      .then(setRevision)
+      .catch(() => setRevision(null));
+  }, [user]);
 
   useEffect(() => {
     if (!user) return;
@@ -235,9 +244,9 @@ export default function ActivitiesPage() {
               return (
                 <li
                   key={a.id}
-                  className="group relative overflow-hidden rounded-2xl border border-accent/30 bg-card text-card-foreground shadow-sm transition-all duration-200 hover:-translate-y-0.5 hover:border-accent/50 hover:shadow-xl hover:shadow-[hsl(230_50%_25%/0.08)]"
+                  className="group relative overflow-hidden rounded-2xl border border-accent/30 bg-card text-card-foreground shadow-sm transition-all duration-200 hover:-translate-y-0.5 hover:border-accent/40 hover:shadow-xl hover:shadow-[hsl(230_50%_25%/0.08)]"
                 >
-                  <span aria-hidden className="pointer-events-none absolute inset-y-0 left-0 w-1 bg-gradient-to-b from-accent to-amber-300" />
+                  <span aria-hidden className="pointer-events-none absolute inset-y-0 left-0 w-1 bg-gradient-to-b from-accent to-amber-300 opacity-0 transition-opacity group-hover:opacity-100" />
                   <div className="flex flex-wrap items-center gap-x-4 gap-y-3 p-4">
                     <div
                       className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl border-2 ${
@@ -330,6 +339,46 @@ export default function ActivitiesPage() {
           </ol>
         </section>
       )}
+
+      <section className="space-y-3">
+        <div className="flex items-center gap-2 pt-2">
+          <Target className="h-5 w-5 text-accent" />
+          <h2 className="text-lg font-bold">Final Revision</h2>
+          <span className="text-sm text-muted-foreground">— get ready for the mock exam</span>
+        </div>
+        <div className="group relative overflow-hidden rounded-2xl border border-transparent bg-gradient-to-br from-[hsl(230_55%_16%)] via-[hsl(231_50%_24%)] to-[hsl(232_45%_34%)] p-5 text-white shadow-lg shadow-[hsl(230_50%_25%/0.2)] transition-all duration-200 hover:-translate-y-0.5 hover:border-accent/40 hover:shadow-xl hover:shadow-[hsl(230_50%_25%/0.08)]">
+          <span aria-hidden className="pointer-events-none absolute inset-y-0 left-0 w-1 bg-gradient-to-b from-accent to-amber-300 opacity-0 transition-opacity group-hover:opacity-100" />
+          <span aria-hidden className="pointer-events-none absolute -right-16 -top-20 h-56 w-56 rounded-full bg-accent/25 blur-3xl" />
+          <span aria-hidden className="pointer-events-none absolute inset-0 opacity-[0.07] [background-image:radial-gradient(white_1px,transparent_1px)] [background-size:18px_18px]" />
+          <div className="relative flex flex-wrap items-center gap-4">
+            <div className="relative flex h-16 w-16 shrink-0 items-center justify-center rounded-2xl bg-white/10 ring-1 ring-white/15">
+              {revision && !isAdmin ? (
+                <div className="text-center leading-none">
+                  <div className="text-xl font-black">{revision.pct}%</div>
+                  <div className="mt-0.5 text-[9px] font-semibold uppercase tracking-wider text-white/70">ready</div>
+                </div>
+              ) : (
+                <Target className="h-8 w-8 text-accent" />
+              )}
+            </div>
+            <div className="min-w-0 flex-1 basis-60">
+              <div className="text-[11px] font-semibold uppercase tracking-wider text-accent">Mock exam prep · 8 missions</div>
+              <div className="text-lg font-bold leading-snug">Question Families</div>
+              <p className="text-sm text-white/75">
+                {revision && !isAdmin
+                  ? `${revision.mastered}/${revision.total} families mastered · about ${revision.predicted}/90 on the mock today · ${revision.missions}/8 missions played`
+                  : "The 720-question bank grouped into 147 ideas: answer, see the clue light up, and fix your mistakes. About 80 minutes."}
+              </p>
+            </div>
+            <Link
+              href="/revision"
+              className="flex items-center gap-1.5 rounded-xl bg-accent px-4 py-2 text-sm font-bold text-[hsl(230_55%_16%)] shadow-md transition-all hover:translate-x-0.5 hover:bg-accent/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70"
+            >
+              <Play className="h-4 w-4 fill-current" /> {revision && !isAdmin ? "Continue" : isAdmin ? "Open" : "Start"}
+            </Link>
+          </div>
+        </div>
+      </section>
     </div>
   );
 }
