@@ -104,6 +104,25 @@ export async function deleteQuiz(id: string): Promise<void> {
   await deleteDoc(ref);
 }
 
+/** a Firestore batch takes up to 500 writes: work in chunks */
+async function inBatches(ids: string[], op: (batch: ReturnType<typeof writeBatch>, id: string) => void) {
+  for (let i = 0; i < ids.length; i += 450) {
+    const batch = writeBatch(db);
+    for (const id of ids.slice(i, i + 450)) op(batch, id);
+    await batch.commit();
+  }
+}
+
+/** set the same fields on many quizzes (archive, hide, …) */
+export async function updateQuizzesFields(ids: string[], data: Partial<Omit<Quiz, "id">>): Promise<void> {
+  await inBatches(ids, (b, id) => b.update(doc(db, "quizzes", id), data as Record<string, unknown>));
+}
+
+/** delete many quizzes (same as deleteQuiz, one batch per 450) */
+export async function deleteQuizzes(ids: string[]): Promise<void> {
+  await inBatches(ids, (b, id) => b.delete(doc(db, "quizzes", id)));
+}
+
 // ==================== Reads ====================
 
 export async function getQuizzes(): Promise<Quiz[]> {

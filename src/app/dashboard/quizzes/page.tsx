@@ -49,6 +49,9 @@ import {
   CheckCircle2,
   ArrowUpToLine,
   ArrowDownToLine,
+  Check,
+  SquareCheckBig,
+  X,
 } from "lucide-react";
 
 import {
@@ -71,8 +74,21 @@ import {
   getAllResultsForQuiz,
   saveQuizOrder,
   updateQuizFields,
+  updateQuizzesFields,
   deleteQuiz,
+  deleteQuizzes,
 } from "@/services/quiz-service";
+import { toast } from "@/hooks/use-toast";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 
 import {
   DropdownMenu,
@@ -96,6 +112,7 @@ type APlusCore = "core1" | "core2" | "unassigned";
 const CORE_ORDER: APlusCore[] = ["core1", "core2", "unassigned"];
 
 type AdminAPlusFilter = "all" | "core1" | "core2" | "unassigned";
+type BulkAction = "archive" | "unarchive" | "hide" | "unhide" | "delete";
 
 const COURSE_PASSWORDS: Record<StudentCourseTag, string> = {
   "security+": "sy0-701",
@@ -181,26 +198,143 @@ function getAppealSummary(quiz: Quiz): {
 /* ────────────────────────────────────────────────────────────────
    Drag to reorder (admin): works in the grid, by mouse, touch or keyboard
 ──────────────────────────────────────────────────────────────── */
-function SortableQuiz({ id, children }: { id: string; children: ReactNode }) {
-  const { attributes, listeners, setNodeRef, setActivatorNodeRef, transform, transition, isDragging } = useSortable({ id });
+function SortableQuiz({
+  id,
+  title,
+  selectMode,
+  selected,
+  onToggle,
+  children,
+}: {
+  id: string;
+  title: string;
+  selectMode: boolean;
+  selected: boolean;
+  onToggle: (id: string, shift: boolean) => void;
+  children: ReactNode;
+}) {
+  const { attributes, listeners, setNodeRef, setActivatorNodeRef, transform, transition, isDragging } = useSortable({ id, disabled: selectMode });
   return (
     <div
       ref={setNodeRef}
       style={{ transform: CSS.Translate.toString(transform), transition }}
-      className={`relative h-full ${isDragging ? "z-20 scale-[1.02] rounded-2xl opacity-90 shadow-2xl ring-2 ring-accent" : ""}`}
+      className={`relative h-full rounded-2xl transition-shadow ${isDragging ? "z-20 scale-[1.02] opacity-90 shadow-2xl ring-2 ring-accent" : ""} ${
+        selected ? "ring-[3px] ring-accent ring-offset-2 ring-offset-background" : ""
+      }`}
     >
-      <button
-        ref={setActivatorNodeRef}
-        {...attributes}
-        {...listeners}
-        type="button"
-        className="absolute right-4 top-4 z-10 inline-flex h-7 w-7 cursor-grab touch-none items-center justify-center rounded-full bg-white/10 text-white/80 ring-1 ring-white/20 transition hover:bg-white/20 hover:text-white active:cursor-grabbing"
-        aria-label="Drag to reorder"
-        title="Drag to reorder"
-      >
-        <GripVertical className="h-4 w-4" />
-      </button>
+      {selectMode ? (
+        // the whole card becomes one big checkbox
+        <button
+          type="button"
+          role="checkbox"
+          aria-checked={selected}
+          aria-label={`Select ${title}`}
+          onClick={(e) => onToggle(id, e.shiftKey)}
+          className={`absolute inset-0 z-20 rounded-2xl transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent ${
+            selected ? "bg-accent/10" : "hover:bg-foreground/[.03]"
+          }`}
+        >
+          <span
+            // sits exactly over the course icon in the cover
+            className={`absolute left-5 top-4 flex h-11 w-11 items-center justify-center rounded-xl border-2 shadow-sm transition-colors ${
+              selected ? "border-accent bg-accent text-white" : "border-white/60 bg-[hsl(230_50%_22%)] text-transparent"
+            }`}
+          >
+            <Check className="h-5 w-5" strokeWidth={3} />
+          </span>
+        </button>
+      ) : (
+        <button
+          ref={setActivatorNodeRef}
+          {...attributes}
+          {...listeners}
+          type="button"
+          className="absolute right-4 top-4 z-10 inline-flex h-7 w-7 cursor-grab touch-none items-center justify-center rounded-full bg-white/10 text-white/80 ring-1 ring-white/20 transition hover:bg-white/20 hover:text-white active:cursor-grabbing"
+          aria-label="Drag to reorder"
+          title="Drag to reorder"
+        >
+          <GripVertical className="h-4 w-4" />
+        </button>
+      )}
       {children}
+    </div>
+  );
+}
+
+/* ────────────────────────────────────────────────────────────────
+   Bulk action bar (admin, select mode): fixed at the bottom, works on phones
+──────────────────────────────────────────────────────────────── */
+function BulkBar({
+  count,
+  total,
+  busy,
+  canArchive,
+  canUnarchive,
+  canHide,
+  canUnhide,
+  onSelectAll,
+  onClear,
+  onAction,
+  onDone,
+}: {
+  count: number;
+  total: number;
+  busy: BulkAction | null;
+  canArchive: boolean;
+  canUnarchive: boolean;
+  canHide: boolean;
+  canUnhide: boolean;
+  onSelectAll: () => void;
+  onClear: () => void;
+  onAction: (a: BulkAction) => void;
+  onDone: () => void;
+}) {
+  const none = count === 0;
+  const act = (a: BulkAction, label: string, Icon: ChipIcon, show: boolean, danger = false) =>
+    show ? (
+      <Button
+        key={a}
+        size="sm"
+        variant={danger ? "destructive" : "secondary"}
+        className="h-9 rounded-xl"
+        disabled={none || !!busy}
+        onClick={() => onAction(a)}
+      >
+        {busy === a ? <Loader2 className="mr-1.5 h-4 w-4 animate-spin" /> : <Icon className="mr-1.5 h-4 w-4" />}
+        {label}
+      </Button>
+    ) : null;
+
+  return (
+    <div className="fixed inset-x-0 bottom-0 z-40 p-3 sm:bottom-4 sm:flex sm:justify-center sm:p-0">
+      <div className="mx-auto flex w-full max-w-3xl flex-col gap-2 rounded-2xl border border-border/70 bg-background/95 p-3 shadow-2xl shadow-[hsl(230_50%_25%/0.25)] backdrop-blur sm:flex-row sm:items-center">
+        <div className="flex items-center gap-2">
+          <span className="flex h-9 min-w-9 items-center justify-center rounded-xl bg-accent px-2 text-sm font-black text-white">{count}</span>
+          <span className="text-sm font-semibold">selected</span>
+          <span className="ml-auto flex gap-1 sm:ml-1">
+            {count < total ? (
+              <Button variant="ghost" size="sm" className="h-8 rounded-lg px-2 text-xs" onClick={onSelectAll} disabled={!!busy}>
+                Select all ({total})
+              </Button>
+            ) : null}
+            {count > 0 && (
+              <Button variant="ghost" size="sm" className="h-8 rounded-lg px-2 text-xs" onClick={onClear} disabled={!!busy}>
+                Clear
+              </Button>
+            )}
+          </span>
+        </div>
+        <div className="flex flex-wrap items-center gap-1.5 sm:ml-auto">
+          {act("archive", "Archive", Archive, canArchive || none)}
+          {act("unarchive", "Unarchive", ArchiveRestore, canUnarchive)}
+          {act("hide", "Hide", EyeOff, canHide || none)}
+          {act("unhide", "Unhide", Eye, canUnhide)}
+          {act("delete", "Delete", Trash2, true, true)}
+          <Button size="sm" variant="ghost" className="h-9 rounded-xl" onClick={onDone} disabled={!!busy} aria-label="Leave select mode">
+            <X className="h-4 w-4" />
+          </Button>
+        </div>
+      </div>
     </div>
   );
 }
@@ -294,7 +428,7 @@ function Grid({ children }: { children: ReactNode }) {
   return <div className="grid gap-6 md:grid-cols-2 xl:grid-cols-3">{children}</div>;
 }
 
-function SectionDivider({ label }: { label: string }) {
+function SectionDivider({ label, children }: { label: string; children?: ReactNode }) {
   return (
     <div className="my-6 flex items-center gap-3">
       <span className="inline-flex items-center gap-2 rounded-full border border-accent/25 bg-accent/10 px-3 py-1 text-[11px] font-bold uppercase tracking-[0.16em] text-accent">
@@ -302,6 +436,7 @@ function SectionDivider({ label }: { label: string }) {
         {label}
       </span>
       <span className="h-px flex-1 bg-gradient-to-r from-border to-transparent" />
+      {children}
     </div>
   );
 }
@@ -355,6 +490,13 @@ function QuizzesPageInner() {
   const [adminAveragesLoading, setAdminAveragesLoading] = useState(false);
 
   const [loadingAction, setLoadingAction] = useState<string | null>(null);
+
+  // bulk select (admin)
+  const [selectMode, setSelectMode] = useState(false);
+  const [selected, setSelected] = useState<Set<string>>(() => new Set());
+  const [bulkBusy, setBulkBusy] = useState<BulkAction | null>(null);
+  const [confirmBulkDelete, setConfirmBulkDelete] = useState(false);
+  const lastPicked = useRef<string | null>(null);
   const [savingOrder, setSavingOrder] = useState(0);
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 5 } }),
@@ -388,6 +530,25 @@ function QuizzesPageInner() {
   useEffect(() => {
     if (adminFilter !== "a+") setAdminAPlusFilter("all");
   }, [adminFilter]);
+
+  // a different view shows different quizzes: start the selection again
+  useEffect(() => {
+    setSelected(new Set());
+    lastPicked.current = null;
+  }, [adminFilter, adminAPlusFilter]);
+
+  // Esc leaves select mode
+  useEffect(() => {
+    if (!selectMode) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !confirmBulkDelete) {
+        setSelectMode(false);
+        setSelected(new Set());
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [selectMode, confirmBulkDelete]);
 
   useEffect(() => {
     if (!roleReady || !userId) return;
@@ -595,6 +756,101 @@ function QuizzesPageInner() {
     const from = list.findIndex((q) => q.id === active.id);
     const to = list.findIndex((q) => q.id === over.id);
     void moveQuiz(list, from, to);
+  }
+
+  /* ── Bulk select (admin) ──────────────────────────────────── */
+
+  /** the quizzes on screen, in screen order */
+  function visibleAdminList(): Quiz[] {
+    const map = buildAdminDroppableMap(adminQuizzes);
+    return droppableOrderForAdmin().flatMap((id) => map[id] ?? []);
+  }
+
+  function exitSelectMode() {
+    setSelectMode(false);
+    setSelected(new Set());
+    lastPicked.current = null;
+  }
+
+  /** click toggles one quiz; shift+click selects the whole range from the last one */
+  function toggleSelected(id: string, shift: boolean) {
+    const list = visibleAdminList().map((q) => q.id);
+    setSelected((prev) => {
+      const next = new Set(prev);
+      const a = lastPicked.current ? list.indexOf(lastPicked.current) : -1;
+      const b = list.indexOf(id);
+      if (shift && a >= 0 && b >= 0) {
+        const on = !prev.has(id);
+        for (const x of list.slice(Math.min(a, b), Math.max(a, b) + 1)) {
+          if (on) next.add(x);
+          else next.delete(x);
+        }
+      } else if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+    lastPicked.current = id;
+  }
+
+  /** select (or clear) a group of quizzes, e.g. one section or everything on screen */
+  function setGroupSelected(ids: string[], on: boolean) {
+    setSelected((prev) => {
+      const next = new Set(prev);
+      for (const id of ids) {
+        if (on) next.add(id);
+        else next.delete(id);
+      }
+      return next;
+    });
+  }
+
+  const selectedQuizzes = quizzes.filter((q) => selected.has(q.id));
+
+  async function runBulk(action: BulkAction) {
+    // only the quizzes the action changes
+    const targets = selectedQuizzes.filter((q) =>
+      action === "archive"
+        ? !isArchived(q)
+        : action === "unarchive"
+        ? isArchived(q)
+        : action === "hide"
+        ? !isHidden(q)
+        : action === "unhide"
+        ? isHidden(q)
+        : true,
+    );
+    const ids = targets.map((q) => q.id);
+    if (!ids.length) return;
+
+    const patch: Record<Exclude<BulkAction, "delete">, Partial<Quiz>> = {
+      archive: { status: "Archived", archived: true } as Partial<Quiz>,
+      unarchive: { status: "Not Started", archived: false } as Partial<Quiz>,
+      hide: { hidden: true } as Partial<Quiz>,
+      unhide: { hidden: false } as Partial<Quiz>,
+    };
+
+    setBulkBusy(action);
+    try {
+      if (action === "delete") {
+        await deleteQuizzes(ids);
+        const gone = new Set(ids);
+        setQuizzes((prev) => prev.filter((q) => !gone.has(q.id)));
+      } else {
+        await updateQuizzesFields(ids, patch[action]);
+        const hit = new Set(ids);
+        setQuizzes((prev) => prev.map((q) => (hit.has(q.id) ? (normalizeQuizCourse({ ...q, ...patch[action] } as Quiz) as Quiz) : q)));
+      }
+      const verb = { archive: "Archived", unarchive: "Unarchived", hide: "Hidden", unhide: "Unhidden", delete: "Deleted" }[action];
+      toast({ title: `${verb} ${ids.length} quiz${ids.length === 1 ? "" : "zes"}` });
+      setSelected(new Set());
+      lastPicked.current = null;
+    } catch (e) {
+      console.error(`Bulk ${action} failed:`, e);
+      toast({ variant: "destructive", title: "Something went wrong", description: "Some changes may not have been saved. Refresh the page and try again." });
+    } finally {
+      setBulkBusy(null);
+      setConfirmBulkDelete(false);
+    }
   }
 
   /* ── Course flows ─────────────────────────────────────────── */
@@ -1198,28 +1454,67 @@ function QuizzesPageInner() {
           const order = droppableOrderForAdmin();
 
           return (
-            <div className="space-y-2">
-              <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
-                <GripVertical className="h-3.5 w-3.5" />
-                Drag a quiz by its handle to move it, or use its ⋮ menu → Move to top / bottom. New quizzes appear first.
-                {savingOrder > 0 && (
-                  <span className="ml-1 inline-flex items-center gap-1 font-medium text-foreground">
-                    <Loader2 className="h-3 w-3 animate-spin" /> Saving order…
-                  </span>
+            <div className={`space-y-2 ${selectMode ? "pb-28" : ""}`}>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                  {selectMode ? (
+                    <>
+                      <SquareCheckBig className="h-3.5 w-3.5" />
+                      Tap quizzes to select them. Shift+click selects a range. Esc to finish.
+                    </>
+                  ) : (
+                    <>
+                      <GripVertical className="h-3.5 w-3.5" />
+                      Drag a quiz by its handle to move it, or use its ⋮ menu → Move to top / bottom. New quizzes appear first.
+                    </>
+                  )}
+                  {savingOrder > 0 && (
+                    <span className="ml-1 inline-flex items-center gap-1 font-medium text-foreground">
+                      <Loader2 className="h-3 w-3 animate-spin" /> Saving order…
+                    </span>
+                  )}
+                </p>
+                {adminQuizzes.length > 0 && (
+                  <Button
+                    variant={selectMode ? "default" : "outline"}
+                    size="sm"
+                    className="rounded-xl"
+                    onClick={() => (selectMode ? exitSelectMode() : setSelectMode(true))}
+                  >
+                    {selectMode ? <X className="mr-1.5 h-4 w-4" /> : <SquareCheckBig className="mr-1.5 h-4 w-4" />}
+                    {selectMode ? "Done" : "Select"}
+                  </Button>
                 )}
-              </p>
+              </div>
               {order.map((dropId) => {
                 const list = map[dropId] ?? [];
                 if (list.length === 0) return null;
 
                 return (
                   <div key={dropId} className="w-full">
-                    <SectionDivider label={labelForDroppable(dropId)} />
+                    <SectionDivider label={labelForDroppable(dropId)}>
+                      {selectMode && (() => {
+                        const ids = list.map((q) => q.id);
+                        const all = ids.every((id) => selected.has(id));
+                        return (
+                          <Button variant="ghost" size="sm" className="h-7 rounded-lg px-2 text-xs" onClick={() => setGroupSelected(ids, !all)}>
+                            {all ? "Clear section" : `Select section (${ids.length})`}
+                          </Button>
+                        );
+                      })()}
+                    </SectionDivider>
                     <DndContext id={`quizzes-${dropId}`} sensors={sensors} collisionDetection={closestCenter} onDragEnd={(e) => onSectionDragEnd(list, e)}>
                       <SortableContext items={list.map((q) => q.id)} strategy={rectSortingStrategy}>
                         <div className="grid gap-6 md:grid-cols-2 xl:grid-cols-3">
                           {list.map((quiz, index) => (
-                            <SortableQuiz key={quiz.id} id={quiz.id}>
+                            <SortableQuiz
+                              key={quiz.id}
+                              id={quiz.id}
+                              title={quiz.title}
+                              selectMode={selectMode}
+                              selected={selected.has(quiz.id)}
+                              onToggle={toggleSelected}
+                            >
                               <AdminQuizCard
                                 quiz={quiz}
                                 average={averageScores[quiz.id]}
@@ -1234,6 +1529,58 @@ function QuizzesPageInner() {
                   </div>
                 );
               })}
+
+              {selectMode && (
+                <BulkBar
+                  count={selected.size}
+                  total={visibleAdminList().length}
+                  busy={bulkBusy}
+                  canArchive={selectedQuizzes.some((q) => !isArchived(q))}
+                  canUnarchive={selectedQuizzes.some((q) => isArchived(q))}
+                  canHide={selectedQuizzes.some((q) => !isHidden(q))}
+                  canUnhide={selectedQuizzes.some((q) => isHidden(q))}
+                  onSelectAll={() => setGroupSelected(visibleAdminList().map((q) => q.id), true)}
+                  onClear={() => setSelected(new Set())}
+                  onAction={(a) => (a === "delete" ? setConfirmBulkDelete(true) : void runBulk(a))}
+                  onDone={exitSelectMode}
+                />
+              )}
+
+              <AlertDialog open={confirmBulkDelete} onOpenChange={(o) => !bulkBusy && setConfirmBulkDelete(o)}>
+                <AlertDialogContent>
+                  <AlertDialogHeader>
+                    <AlertDialogTitle>
+                      Delete {selectedQuizzes.length} quiz{selectedQuizzes.length === 1 ? "" : "zes"}?
+                    </AlertDialogTitle>
+                    <AlertDialogDescription asChild>
+                      <div className="space-y-2">
+                        <p>This permanently removes them and all their results. It cannot be undone.</p>
+                        <ul className="max-h-40 list-disc space-y-0.5 overflow-auto pl-5 text-foreground">
+                          {selectedQuizzes.map((q) => (
+                            <li key={q.id} className="truncate">
+                              {q.title}
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    </AlertDialogDescription>
+                  </AlertDialogHeader>
+                  <AlertDialogFooter>
+                    <AlertDialogCancel disabled={!!bulkBusy}>Cancel</AlertDialogCancel>
+                    <AlertDialogAction
+                      className="bg-red-600 text-white hover:bg-red-700"
+                      disabled={!!bulkBusy}
+                      onClick={(e) => {
+                        e.preventDefault(); // keep the dialog open until it's done
+                        void runBulk("delete");
+                      }}
+                    >
+                      {bulkBusy === "delete" ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Trash2 className="mr-2 h-4 w-4" />}
+                      Delete
+                    </AlertDialogAction>
+                  </AlertDialogFooter>
+                </AlertDialogContent>
+              </AlertDialog>
             </div>
           );
         })()
