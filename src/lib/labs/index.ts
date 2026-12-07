@@ -4,9 +4,10 @@ import { networkLab } from "./network-lab";
 import { socLab } from "./soc-lab";
 import { webLab } from "./web-lab";
 import { attackLab } from "./attack-lab";
+import { govLab } from "./gov-lab";
 
 // in lesson order
-export const LABS: LabDefinition[] = [cryptoWorkshop, networkLab, webLab, socLab, attackLab];
+export const LABS: LabDefinition[] = [cryptoWorkshop, networkLab, webLab, socLab, attackLab, govLab];
 
 export const getLab = (id: string) => LABS.find((l) => l.id === id);
 
@@ -58,6 +59,8 @@ export function markersFor(e: LabEvent): string[] {
       return [`web:${e.kind}`, `web:${e.kind}:${String(e.info?.id ?? "")}`];
     case "atk":
       return [`atk:${e.kind}`, `atk:${e.kind}:${String(e.info?.id ?? "")}`];
+    case "gov":
+      return [`gov:${e.kind}`, `gov:${e.kind}:${String(e.info?.id ?? "")}`];
     case "net":
       return [
         `net:${e.kind}`,

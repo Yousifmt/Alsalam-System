@@ -32,6 +32,7 @@ const SUMMARY: Record<string, string> = {
   "web-app-vulns": "Attack a web app, then find, score and fix its vulnerabilities.",
   "soc-analyst": "Handle a real incident as a security analyst — from the first alert to the report.",
   "attack-indicators": "Watch every attack from the lesson live, spot its indicators, then stop it.",
+  "grc-officer": "Run security for a clinic group: policies and laws, change control, risk numbers, recovery targets, vendors, privacy and data protection.",
 };
 
 function ago(ts?: number) {

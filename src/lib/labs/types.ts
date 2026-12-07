@@ -63,6 +63,8 @@ export type LabEvent =
   | { type: "web"; kind: string; ok: boolean; info?: SocInfo }
   /** Lesson 13 attack lab (malware, network, physical, wireless, password, crypto, application attacks) */
   | { type: "atk"; kind: string; ok: boolean; info?: SocInfo }
+  /** Lessons 14–16 governance, risk & compliance (GRC) lab */
+  | { type: "gov"; kind: string; ok: boolean; info?: SocInfo }
   | {
       type: "net";
       kind: NetKind;

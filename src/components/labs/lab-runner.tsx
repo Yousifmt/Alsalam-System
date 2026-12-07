@@ -44,10 +44,12 @@ import { WEB_WORKSPACES } from "@/components/labs/web-workspaces";
 import { webScene } from "@/components/labs/web-animations";
 import { ATTACK_WORKSPACES } from "@/components/labs/attack-workspaces";
 import { attackScene } from "@/components/labs/attack-animations";
+import { GOV_WORKSPACES } from "@/components/labs/gov-workspaces";
+import { govScene } from "@/components/labs/gov-animations";
 import type { WorkspaceProps } from "@/components/labs/net-workspaces";
 
-const WORKSPACES: Record<string, React.FC<WorkspaceProps>> = { ...NET_WORKSPACES, ...SOC_WORKSPACES, ...WEB_WORKSPACES, ...ATTACK_WORKSPACES };
-const labScene = (e: LabEvent, all: LabEvent[]) => netScene(e) ?? socScene(e) ?? webScene(e) ?? attackScene(e, all);
+const WORKSPACES: Record<string, React.FC<WorkspaceProps>> = { ...NET_WORKSPACES, ...SOC_WORKSPACES, ...WEB_WORKSPACES, ...ATTACK_WORKSPACES, ...GOV_WORKSPACES };
+const labScene = (e: LabEvent, all: LabEvent[]) => netScene(e) ?? socScene(e) ?? webScene(e) ?? attackScene(e, all) ?? govScene(e, all);
 import type { LabDefinition, LabEvent, LabProgress, ShellEnv, TermLine } from "@/lib/labs/types";
 import { runCommand, SHELL_COMMANDS } from "@/lib/labs/shell";
 import { completedCount, computeScore, emptyChallenge, isCurrent, markersFor } from "@/lib/labs";

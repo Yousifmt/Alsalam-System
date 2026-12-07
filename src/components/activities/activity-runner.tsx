@@ -72,6 +72,16 @@ export function ActivityRunner({ def }: { def: ActivityDefinition }) {
   const router = useRouter();
   const { toast } = useToast();
   const isAdmin = role === "admin";
+  /**
+   * the interactive model answer (every box filled, an "i" with the reason on each). The admin
+   * always sees it; a student may open it on activities that allow it (def.studentModel).
+   * null until the address (?model=1) has been read.
+   */
+  const [modelView, setModelView] = useState<boolean | null>(null);
+  useEffect(() => {
+    setModelView(!!def.studentModel && new URLSearchParams(window.location.search).get("model") === "1");
+  }, [def.studentModel]);
+  const showModel = isAdmin || modelView === true;
   const uid = user?.uid ?? "guest";
   const studentName = profile?.name ?? user?.displayName ?? user?.email ?? "";
 
@@ -125,8 +135,8 @@ export function ActivityRunner({ def }: { def: ActivityDefinition }) {
 
   // load: admin → the model answer; student → a saved submission (review it), otherwise the unsent draft
   useEffect(() => {
-    if (!user) return;
-    if (isAdmin) {
+    if (!user || modelView === null) return;
+    if (isAdmin || modelView) {
       const model = modelAnswers(def);
       setAnswers(model);
       setGrade(gradeActivity(def, model));
@@ -134,6 +144,13 @@ export function ActivityRunner({ def }: { def: ActivityDefinition }) {
       setLoading(false);
       return;
     }
+    // (back from the model answer) start clean, then load this student's own paper
+    setLoading(true);
+    setGrade(null);
+    setRevealed(0);
+    setAnswers({});
+    setProgress(null);
+    previous.current = null;
     let alive = true;
     (async () => {
       try {
@@ -194,7 +211,7 @@ export function ActivityRunner({ def }: { def: ActivityDefinition }) {
       alive = false;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [user?.uid, isAdmin, def, order.length]);
+  }, [user?.uid, isAdmin, modelView, def, order.length]);
 
   /* ---------- keep the unsent answers: on this device at once, in the account a moment later ---------- */
 
@@ -237,6 +254,20 @@ export function ActivityRunner({ def }: { def: ActivityDefinition }) {
     const t = setTimeout(pushCloud, 1500);
     return () => clearTimeout(t);
   }, [answers, canDraft, writeLocal, pushCloud]);
+
+  /** a student switches between solving and the model answer (their unsent answers are kept) */
+  const switchView = (toModel: boolean) => {
+    if (canDraft) {
+      writeLocal();
+      void pushCloud();
+    }
+    const url = new URL(window.location.href);
+    if (toModel) url.searchParams.set("model", "1");
+    else url.searchParams.delete("model");
+    window.history.replaceState(null, "", url.toString());
+    scrollRef.current?.scrollTo({ top: 0 });
+    setModelView(toModel);
+  };
 
   // leaving the page or switching tabs: save right away
   useEffect(() => {
@@ -570,10 +601,12 @@ export function ActivityRunner({ def }: { def: ActivityDefinition }) {
           </div>
 
           <div className="min-w-[7.5rem] flex-1">
-            {isAdmin ? (
+            {showModel ? (
               <div className="flex items-center gap-2 text-xs text-muted-foreground">
-                <span className="rounded-full bg-sky-600 px-2.5 py-0.5 font-semibold text-white">Model answer</span>
-                Tap the <b className="font-serif italic text-sky-600">i</b> next to a mark to see why
+                <span className="shrink-0 rounded-full bg-sky-600 px-2.5 py-0.5 font-semibold text-white">Model answer</span>
+                <span className="hidden sm:inline">
+                  Tap the <b className="font-serif italic text-sky-600">i</b> next to a mark to see why
+                </span>
               </div>
             ) : !grade && !marking ? (
               <div className="max-w-xs">
@@ -656,8 +689,23 @@ export function ActivityRunner({ def }: { def: ActivityDefinition }) {
             </Button>
           </div>
 
-          {isAdmin ? (
-            <Button size="sm" variant="outline" onClick={downloadModel} disabled={pdfBusy || loading} aria-label="Model answer (PDF)">
+          {/* a student on an activity with an open model answer: switch between solving and the model answer */}
+          {!isAdmin && def.studentModel && (
+            <Button
+              size="sm"
+              variant="outline"
+              className={`px-2.5 sm:px-3 ${showModel ? "" : "border-sky-300 text-sky-700 hover:bg-sky-50 hover:text-sky-800"}`}
+              onClick={() => switchView(!showModel)}
+              disabled={loading || marking}
+              aria-label={showModel ? "Back to my paper" : "Model answer"}
+            >
+              {showModel ? <PenLine className="h-4 w-4 sm:mr-1.5" /> : <Eye className="h-4 w-4 sm:mr-1.5" />}
+              <span className="hidden sm:inline">{showModel ? "My paper" : "Model answer"}</span>
+            </Button>
+          )}
+
+          {showModel ? (
+            <Button size="sm" variant="outline" className="px-2.5 sm:px-3" onClick={downloadModel} disabled={pdfBusy || loading} aria-label="Model answer (PDF)">
               {pdfBusy ? <Loader2 className="h-4 w-4 animate-spin sm:mr-1.5" /> : <Download className="h-4 w-4 sm:mr-1.5" />}
               <span className="hidden sm:inline">Model answer (PDF)</span>
             </Button>
@@ -700,8 +748,8 @@ export function ActivityRunner({ def }: { def: ActivityDefinition }) {
                   dnd={dnd}
                   setAnswer={setAnswer}
                   layout={layout}
-                  endSlot={isAdmin ? undefined : endSlot}
-                  model={isAdmin}
+                  endSlot={showModel ? undefined : endSlot}
+                  model={showModel}
                 />
               </div>
             </div>

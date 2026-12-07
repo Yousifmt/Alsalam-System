@@ -302,6 +302,13 @@ export default function ActivitiesPage() {
                           </Link>
                         </Button>
                       )}
+                      {!isAdmin && a.studentModel && (
+                        <Button asChild size="sm" variant="outline" className="rounded-xl border-sky-300 text-sky-700 hover:bg-sky-50 hover:text-sky-800">
+                          <Link href={`/activity/${a.id}?model=1`} title="See every answer with the reason for each option">
+                            <Eye className="mr-1.5 h-4 w-4" /> Model answer
+                          </Link>
+                        </Button>
+                      )}
                       {canModel && (
                         <Button
                           size="sm"
@@ -312,7 +319,7 @@ export default function ActivitiesPage() {
                           title="Download the model answer (PDF)"
                         >
                           {pdfFor === a.id ? <Loader2 className="mr-1.5 h-4 w-4 animate-spin" /> : <Download className="mr-1.5 h-4 w-4" />}
-                          {isAdmin ? "PDF" : "Model answer (PDF)"}
+                          PDF
                         </Button>
                       )}
                     </div>

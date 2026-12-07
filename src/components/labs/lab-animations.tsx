@@ -901,7 +901,7 @@ export function LabStage({
   batchId: number;
   env?: ShellEnv;
 }) {
-  const primary = [...batch].reverse().find((e) => ANIMATED.includes(e.type) || e.type === "net" || e.type === "soc" || e.type === "web" || e.type === "atk");
+  const primary = [...batch].reverse().find((e) => ANIMATED.includes(e.type) || e.type === "net" || e.type === "soc" || e.type === "web" || e.type === "atk" || e.type === "gov");
 
   let scene: React.ReactNode = primary && extraScene ? extraScene(primary, all) : null;
   if (notice) {
